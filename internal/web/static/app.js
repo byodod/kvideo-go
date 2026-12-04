@@ -744,12 +744,13 @@
     const video = $('#iptvVideo');
     const player = $('#iptvPlayer');
     let hls = null;
+    let channels = [];
 
     const load = async (url) => {
       grid.innerHTML = '<div class="empty-state"><span class="spinner big"></span><p>正在加载频道…</p></div>';
       try {
         const text = await (await fetch('/api/iptv' + (url ? `?url=${encodeURIComponent(url)}` : ''))).text();
-        const channels = parseM3U(text);
+        channels = parseM3U(text);
         if (!channels.length) throw new Error('没有解析到频道');
         grid.innerHTML = channels.map((c, i) => `
           <button class="channel-btn" data-idx="${i}">
@@ -785,6 +786,37 @@
     };
 
     $('#iptvLoad').addEventListener('click', () => load($('#iptvUrl').value.trim()));
+
+    $('#iptvProbe')?.addEventListener('click', async () => {
+      if (!channels.length) { toast('请先加载频道'); return; }
+      const btn = $('#iptvProbe');
+      const status = $('#iptvProbeStatus');
+      const old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '测试中…';
+      status.textContent = '';
+      try {
+        const targets = channels.slice(0, 100);
+        const data = await api('/api/iptv/probe', {
+          method: 'POST',
+          body: JSON.stringify({ channels: targets.map((c) => ({ name: c.name, url: c.url })) }),
+        });
+        (data.results || []).forEach((r, i) => {
+          const el = grid.querySelector('.channel-btn[data-idx="' + i + '"]');
+          if (!el) return;
+          el.classList.toggle('good', !!r.ok);
+          el.classList.toggle('bad', !r.ok);
+          el.title = r.ok ? '可播 · 首字节 ' + r.ttfbMs + 'ms' : (r.error || '不可播');
+        });
+        status.textContent = '可用 ' + data.alive + '/' + data.total;
+        toast('频道测试完成：' + data.alive + '/' + data.total + ' 可播');
+      } catch (err) {
+        status.textContent = '测试失败：' + err.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = old;
+      }
+    });
     $('#iptvClose').addEventListener('click', () => {
       video.pause();
       if (hls) { hls.destroy(); hls = null; }

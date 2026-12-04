@@ -35,6 +35,7 @@ type Server struct {
 	searchLimiter *auth.Limiter
 	proxyLimiter  *auth.Limiter
 	apiLimiter    *auth.Limiter
+	iptvProbeLimiter *auth.Limiter
 
 	detailCache *ttlCache[*model.VideoDetail]
 	doubanCache *ttlCache[[]byte]
@@ -53,6 +54,7 @@ func New(cfg *config.Config, store *source.Store, client *source.Client, scorer 
 		searchLimiter: auth.NewLimiter(0.5, 10),
 		proxyLimiter:  auth.NewLimiter(60, 240),
 		apiLimiter:    auth.NewLimiter(2, 40),
+		iptvProbeLimiter: auth.NewLimiter(0.2, 5),
 		detailCache:   newTTLCache[*model.VideoDetail](5 * time.Minute),
 		doubanCache:   newTTLCache[[]byte](45 * time.Minute),
 	}
@@ -79,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/proxy", s.proxyLimiter.Middleware(s.handleProxy))
 	mux.HandleFunc("GET /api/iptv/stream", s.proxyLimiter.Middleware(s.handleIPTVStream))
 	mux.HandleFunc("GET /api/iptv", s.requireAuth(s.handleIPTVPlaylist))
+	mux.HandleFunc("POST /api/iptv/probe", s.requireAuth(s.iptvProbeLimiter.Middleware(s.handleIPTVProbe)))
 	mux.HandleFunc("GET /api/danmaku", s.requireAuth(s.handleDanmaku))
 	mux.HandleFunc("GET /api/douban/recommend", s.apiLimiter.Middleware(s.handleDoubanRecommend))
 	mux.HandleFunc("GET /api/douban/image", s.handleDoubanImage)
@@ -232,4 +235,5 @@ func cacheStatic(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
 

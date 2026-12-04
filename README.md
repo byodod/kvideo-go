@@ -40,6 +40,7 @@ KVideo（视频聚合平台）的 **Go 重写版**：单二进制、前后端一
 | 时长 | 依赖播放器 | **服务端探测**：清单 EXTINF 求和，播放前即可显示 |
 | 广告 | 无 | **HLS 广告块识别与剔除**（关键词/路径/时长网格/重复签名/CUE 标记），播放前整段移除 |
 | 弹幕 | 有 | **Canvas 弹幕渲染** + 后端聚合（搜索/评论代理） |
+| 直播 | 播放列表 | M3U 解析 + 中继 + **批量频道探测**（并发 8，标记死链） |
 | 安全 | 密码门禁 | 密码/账号/权限 + 限流 + **SSRF 防护**（DNS 解析后校验、重定向逐跳校验） |
 | 部署 | Node 容器 ~60MB | 单二进制 / 容器，systemd 直接跑 |
 
@@ -149,6 +150,7 @@ ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine=frequency=
 | GET | `/api/probe/stream?url=` | 单条流探测（TTFB/带宽/分辨率） |
 | POST | `/api/telemetry/stall` | 播放器卡顿回报（用于扣分/换源） |
 | GET | `/api/iptv`、`/api/iptv/stream` | 直播列表与中继 |
+| POST | `/api/iptv/probe` | 批量探测频道（`{channels:[{name,url}]}`，最多 200，返回可播/首字节/错误） |
 | GET | `/api/danmaku?action=search|comments` | 弹幕代理 |
 | GET | `/api/douban/recommend|image|tags` | 豆瓣推荐/海报代理 |
 | GET/POST/DELETE | `/api/sources` | 源管理（需 `source_management`） |
@@ -223,8 +225,10 @@ go vet ./...
 - [x] 播放器内弹幕渲染（Canvas 覆盖层，随播放进度滚动）
 - [x] HLS 广告识别与跳过（移植上游启发式，含 CUE 标记与重复签名）
 - [ ] 可选 Redis 云同步（收藏/历史/配置）
+- [x] IPTV 批量频道探测（单次最多 200 个，并发 8）
 - [ ] 订阅源自动拉取与更新（`SUBSCRIPTION_SOURCES` 定时刷新）
 - [ ] Prometheus 指标导出
+
 
 
 

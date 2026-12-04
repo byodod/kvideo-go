@@ -106,6 +106,11 @@ func (p *Prober) probe(ctx context.Context, raw string) model.StreamProbe {
 		res.TotalMS = int(time.Since(start).Milliseconds())
 		return res
 	}
+	if status >= 400 {
+		res.Error = fmt.Sprintf("HTTP %d", status)
+		res.TotalMS = int(time.Since(start).Milliseconds())
+		return res
+	}
 
 	trimmed := strings.TrimSpace(string(body))
 	if !strings.HasPrefix(trimmed, "#EXTM3U") && !strings.HasPrefix(trimmed, "#EXT-X-") {
@@ -188,6 +193,13 @@ func (p *Prober) probeDirect(ctx context.Context, res *model.StreamProbe, u url.
 		if n == 0 && ttfb == 0 {
 			res.Error = err.Error()
 		}
+		return *res
+	}
+	if status < 200 || status >= 400 {
+		res.OK = false
+		res.StatusCode = status
+		res.Error = fmt.Sprintf("HTTP %d", status)
+		res.TotalMS = int(time.Since(start).Milliseconds())
 		return *res
 	}
 	res.OK = true

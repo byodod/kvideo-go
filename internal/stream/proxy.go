@@ -80,6 +80,10 @@ func NewProxy(guard *Guard, scorer *health.Scorer, cacheBytes int64, prefetch, s
 	return p
 }
 
+// Guard exposes the SSRF guard so other handlers (IPTV, image proxy) can
+// validate user-supplied URLs with the same policy.
+func (p *Proxy) Guard() *Guard { return p.guard }
+
 // Handler serves GET /api/proxy?url=&src=&ref=&ua=.
 func (p *Proxy) Handler() http.HandlerFunc { return p.HandlerFor("/api/proxy") }
 
@@ -451,5 +455,6 @@ func min(a, b int) int {
 	}
 	return b
 }
+
 
 

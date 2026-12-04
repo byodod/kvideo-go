@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"kvideo/internal/health"
@@ -35,6 +36,12 @@ func (s *Server) handleIPTVPlaylist(w http.ResponseWriter, r *http.Request) {
 	if raw == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"sources": s.cfg.IPTV})
 		return
+	}
+	if s.proxy != nil {
+		if _, err := s.proxy.Guard().Validate(raw); err != nil {
+			writeError(w, http.StatusForbidden, "playlist url blocked: "+err.Error())
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
@@ -188,6 +195,12 @@ func (s *Server) handleDoubanImage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "url required", http.StatusBadRequest)
 		return
 	}
+	if s.proxy != nil {
+		if _, err := s.proxy.Guard().Validate(raw); err != nil {
+			http.Error(w, "image url blocked", http.StatusForbidden)
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	resp, err := s.client.Do(ctx, raw, map[string]string{"Referer": "https://movie.douban.com/"}, 12*time.Second)
@@ -247,3 +260,64 @@ func truncate(s string, n int) string {
 	}
 	return s[:n]
 }
+
+// handleIPTVProbe tests a batch of live channel URLs so dead links can be
+// marked before the user clicks them.
+func (s *Server) handleIPTVProbe(w http.ResponseWriter, r *http.Request) {
+	type item struct {
+		Name string `json:"name"`
+		URL  string `json:"url"`
+	}
+	var body struct {
+		Channels []item `json:"channels"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if len(body.Channels) == 0 {
+		writeError(w, http.StatusBadRequest, "channels required")
+		return
+	}
+	if len(body.Channels) > 200 {
+		body.Channels = body.Channels[:200]
+	}
+
+	type result struct {
+		Name   string  `json:"name"`
+		URL    string  `json:"url"`
+		OK     bool    `json:"ok"`
+		TTFBMS int     `json:"ttfbMs"`
+		DurS   float64 `json:"durationS,omitempty"`
+		Error  string  `json:"error,omitempty"`
+	}
+	results := make([]result, len(body.Channels))
+
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, ch := range body.Channels {
+		wg.Add(1)
+		go func(i int, ch item) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			pctx, pc := context.WithTimeout(ctx, 8*time.Second)
+			defer pc()
+			probe := s.prober.Probe(pctx, ch.URL)
+			results[i] = result{Name: ch.Name, URL: ch.URL, OK: probe.OK, TTFBMS: probe.TTFBMS, DurS: probe.DurationS, Error: probe.Error}
+		}(i, ch)
+	}
+	wg.Wait()
+
+	alive := 0
+	for _, x := range results {
+		if x.OK {
+			alive++
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": results, "alive": alive, "total": len(results)})
+}
+

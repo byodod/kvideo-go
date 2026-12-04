@@ -1,1 +1,0 @@
-{"channels":[{"name":"测试台1","url":"http://127.0.0.1:18090/media/index.m3u8"},{"name":"测试台2","url":"http://127.0.0.1:18090/hls/real.m3u8"},{"name":"坏台","url":"http://127.0.0.1:18090/dead/stream.m3u8"}]}

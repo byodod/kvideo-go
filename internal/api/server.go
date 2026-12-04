@@ -110,6 +110,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /login", s.handleLoginPage)
 	mux.HandleFunc("GET /health", s.handleHealthPage)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheStatic(s.web.Static())))
+	// The previous Next.js app registered a service worker on this origin.
+	// Serving a self-unregistering stub replaces it and clears its caches so
+	// returning visitors do not get stale pages after the cutover.
+	mux.HandleFunc("GET /sw.js", s.handleServiceWorker)
 
 	return s.recoverer(s.securityHeaders(s.logRequests(s.auth.Middleware(mux))))
 }
@@ -239,3 +243,22 @@ func cacheStatic(next http.Handler) http.Handler {
 
 
 
+
+
+// handleServiceWorker replaces any legacy service worker with a stub that
+// clears caches and unregisters itself.
+func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	_, _ = w.Write([]byte(`self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch (e) {}
+    try { await self.registration.unregister(); } catch (e) {}
+  })());
+});
+`))
+}

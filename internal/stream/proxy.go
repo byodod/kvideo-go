@@ -28,20 +28,20 @@ const (
 // manifests so every child URI keeps flowing through us, forwards Range
 // requests, caches small segments and reports stream-level health.
 type Proxy struct {
-	guard  *Guard
-	secure *http.Client
-	relax  *http.Client
-	cache  *Cache
-	scorer *health.Scorer
-	log    *slog.Logger
+	guard    *Guard
+	secure   *http.Client
+	relax    *http.Client
+	cache    *Cache
+	scorer   *health.Scorer
+	log      *slog.Logger
 	prefetch bool
 	skipAds  bool
 
 	srcHeaders func(srcID string) map[string]string
 
-	mu        sync.Mutex
-	relaxed   map[string]bool
-	cacheOn   bool
+	mu      sync.Mutex
+	relaxed map[string]bool
+	cacheOn bool
 }
 
 // NewProxy builds a relay.
@@ -137,7 +137,7 @@ func (p *Proxy) HandlerFor(rewritePath string) http.HandlerFunc {
 			}
 		}
 
-	extra := map[string]string{}
+		extra := map[string]string{}
 		if p.srcHeaders != nil && srcID != "" {
 			extra = p.srcHeaders(srcID)
 		}
@@ -194,9 +194,16 @@ func (p *Proxy) HandlerFor(rewritePath string) http.HandlerFunc {
 				}
 				return
 			}
-			writeCORS(w)
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			_, _ = w.Write(body)
+			err = fmt.Errorf("upstream returned an invalid HLS playlist")
+			p.fail(srcID, err)
+			writeJSONError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+
+		if strings.Contains(strings.ToLower(ctype), "text/html") {
+			err = fmt.Errorf("upstream returned a web page instead of media")
+			p.fail(srcID, err)
+			writeJSONError(w, http.StatusBadGateway, err.Error())
 			return
 		}
 
@@ -214,7 +221,7 @@ func (p *Proxy) HandlerFor(rewritePath string) http.HandlerFunc {
 			writeCORS(w)
 			w.Header().Set("Content-Type", ctypeOrDefault(ctype))
 			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-			w.Header().Set("Cache-Control", "public, max-age=3600")
+			w.Header().Set("Cache-Control", "private, max-age=300")
 			w.Header().Set("X-Cache", "MISS")
 			if r.Method != http.MethodHead {
 				_, _ = w.Write(data)
@@ -225,7 +232,7 @@ func (p *Proxy) HandlerFor(rewritePath string) http.HandlerFunc {
 		p.ok(srcID, time.Since(start))
 		writeCORS(w)
 		copyHeader(w.Header(), resp.Header, "Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag")
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		w.Header().Set("Cache-Control", "private, max-age=300")
 		w.WriteHeader(status)
 		if r.Method != http.MethodHead {
 			buf := make([]byte, 64<<10)
@@ -472,7 +479,3 @@ func min(a, b int) int {
 	}
 	return b
 }
-
-
-
-

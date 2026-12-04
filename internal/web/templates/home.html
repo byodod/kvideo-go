@@ -4,9 +4,10 @@
     <h1>想看什么，直接搜</h1>
     <p class="hero-sub">聚合多个视频源 · 自动挑最快线路 · 播不动自动换源</p>
     <form class="hero-search" action="/search" method="get" role="search">
-      <input type="search" name="q" placeholder="例如：哪吒、庆余年、蓝色星球…" autocomplete="off" autofocus />
+      <input type="search" name="q" aria-label="搜索影片" placeholder="例如：哪吒、庆余年、蓝色星球…" autocomplete="off" autofocus />
       <button type="submit">搜索</button>
     </form>
+    <div class="search-history" id="searchHistory" hidden></div>
   </div>
 
   <div class="section-head">

@@ -19,6 +19,12 @@ func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "media proxy disabled on this deployment")
 		return
 	}
+	if id := r.URL.Query().Get("src"); id != "" {
+		if src, ok := s.store.Get(id); !ok || !s.canUseSource(r, src) {
+			writeError(w, http.StatusForbidden, "source unavailable")
+			return
+		}
+	}
 	s.proxy.Handler()(w, r)
 }
 
@@ -78,6 +84,9 @@ func (s *Server) handleDanmaku(w http.ResponseWriter, r *http.Request) {
 
 	var target string
 	switch action {
+	case "episode":
+		s.handleEpisodeDanmaku(w, r, base)
+		return
 	case "search":
 		kw := strings.TrimSpace(q.Get("keyword"))
 		if kw == "" {
@@ -93,7 +102,7 @@ func (s *Server) handleDanmaku(w http.ResponseWriter, r *http.Request) {
 		}
 		target = base + "/api/v2/comment/" + url.PathEscape(ep) + "?withRelated=true"
 	default:
-		writeError(w, http.StatusBadRequest, `Invalid action. Use "search" or "comments".`)
+		writeError(w, http.StatusBadRequest, `Invalid action. Use "episode", "search" or "comments".`)
 		return
 	}
 
@@ -107,7 +116,7 @@ func (s *Server) handleDanmaku(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=1800")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, io.LimitReader(resp.Body, 8<<20))
 }
@@ -121,8 +130,8 @@ func (s *Server) danmakuBase(requested string) (string, bool) {
 		return strings.TrimRight(s.cfg.DanmakuAPI, "/"), true
 	}
 	configured := strings.TrimRight(s.cfg.DanmakuAPI, "/")
-	if configured != "" && strings.HasPrefix(requested, configured) {
-		return strings.TrimRight(requested, "/"), true
+	if configured != "" && strings.TrimRight(requested, "/") == configured {
+		return configured, true
 	}
 	return "", false
 }
@@ -232,18 +241,24 @@ func (s *Server) handleDoubanTags(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStall(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Source string `json:"source"`
-		URL    string `json:"url"`
 		Reason string `json:"reason"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if body.Source != "" {
-		s.scorer.Record(health.Outcome{SourceID: body.Source, Kind: health.KindStream, OK: false, Err: "client stall: " + body.Reason})
-		s.scorer.RecordStream(body.Source, false)
+	reason := body.Reason
+	switch reason {
+	case "media", "network", "startup", "buffering", "mismatch":
+	default:
+		reason = "stall"
 	}
-	s.log.Warn("playback stall", "source", body.Source, "reason", body.Reason, "url", truncate(body.URL, 160))
+	if src, ok := s.store.Get(body.Source); ok && s.canUseSource(r, src) {
+		s.scorer.Record(health.Outcome{SourceID: src.ID, Kind: health.KindStream, OK: false, Err: "client stall: " + reason})
+		s.scorer.RecordStream(src.ID, false)
+		s.errors.Record("playback", reason, src.ID, 0)
+		s.log.Warn("playback stall", "source", src.ID, "reason", reason)
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -253,13 +268,6 @@ func originOf(raw string) string {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host + "/"
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }
 
 // handleIPTVProbe tests a batch of live channel URLs so dead links can be
@@ -321,7 +329,6 @@ func (s *Server) handleIPTVProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results, "alive": alive, "total": len(results)})
 }
-
 
 // handleIPTVChannels fetches a playlist and returns normalised channels,
 // auto-detecting M3U / TXT / JSON formats.

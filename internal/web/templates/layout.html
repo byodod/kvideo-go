@@ -1,3 +1,31 @@
+{{define "danmakuPreferences"}}
+<div class="danmaku-preferences" data-danmaku-settings>
+  <label class="switch"><input type="checkbox" data-danmaku-pref="enabled" checked /> 默认开启</label>
+  <label>字号
+    <select data-danmaku-pref="fontSize">
+      <option value="16">16 px</option><option value="20">20 px</option>
+      <option value="24">24 px</option><option value="28">28 px</option>
+    </select>
+  </label>
+  <label>滚动速度
+    <select data-danmaku-pref="speed">
+      <option value="0.75">较慢</option><option value="1">标准</option>
+      <option value="1.25">较快</option><option value="1.5">快速</option>
+    </select>
+  </label>
+  <label>显示范围
+    <select data-danmaku-pref="area">
+      <option value="25">顶部四分之一</option><option value="50">上半屏</option>
+      <option value="75">顶部四分之三</option><option value="100">整个画面</option>
+    </select>
+  </label>
+  <label class="danmaku-opacity">不透明度
+    <input type="range" min="20" max="100" step="5" data-danmaku-pref="opacity" />
+    <output data-danmaku-opacity>100%</output>
+  </label>
+</div>
+{{end}}
+
 {{define "layout"}}<!doctype html>
 <html lang="zh-CN" data-theme="dark">
 <head>
@@ -19,17 +47,17 @@
     </a>
 
     <form class="topsearch" action="/search" method="get" role="search">
-      <input type="search" name="q" value="{{.Query}}" placeholder="搜索电影、电视剧、综艺…" autocomplete="off" />
+      <input type="search" name="q" value="{{.Query}}" aria-label="搜索影片" placeholder="搜索电影、电视剧、综艺…" autocomplete="off" />
       <button type="submit" aria-label="搜索"><span class="ico-search"></span>搜索</button>
     </form>
 
-    <nav class="nav">
-      <a href="/" class="nav-item {{if eq .Page "home"}}active{{end}}"><span class="ico-home"></span><em>首页</em></a>
-      <a href="/iptv" class="nav-item {{if eq .Page "iptv"}}active{{end}}"><span class="ico-tv"></span><em>直播</em></a>
-      <a href="/library" class="nav-item {{if eq .Page "library"}}active{{end}}"><span class="ico-heart"></span><em>片单</em></a>
-      {{if .HasPremium}}<a href="/premium" class="nav-item {{if eq .Page "premium"}}active{{end}}"><span class="ico-star"></span><em>高级</em></a>{{end}}
-      <a href="/health" class="nav-item {{if eq .Page "health"}}active{{end}}"><span class="ico-pulse"></span><em>源健康</em></a>
-      {{if .IsAdmin}}<a href="/settings" class="nav-item {{if eq .Page "settings"}}active{{end}}"><span class="ico-cog"></span><em>设置</em></a>{{end}}
+    <nav class="nav" aria-label="主导航">
+      <a href="/" aria-label="首页" class="nav-item {{if eq .Page "home"}}active{{end}}"><span class="ico-home"></span><em>首页</em></a>
+      <a href="/iptv" aria-label="直播" class="nav-item {{if eq .Page "iptv"}}active{{end}}"><span class="ico-tv"></span><em>直播</em></a>
+      <a href="/library" aria-label="片单" class="nav-item {{if eq .Page "library"}}active{{end}}"><span class="ico-heart"></span><em>片单</em></a>
+      {{if .HasPremium}}<a href="/premium" aria-label="高级" class="nav-item {{if eq .Page "premium"}}active{{end}}"><span class="ico-star"></span><em>高级</em></a>{{end}}
+      <a href="/health" aria-label="源健康" class="nav-item {{if eq .Page "health"}}active{{end}}"><span class="ico-pulse"></span><em>源健康</em></a>
+      {{if .IsAdmin}}<a href="/settings" aria-label="设置" class="nav-item {{if eq .Page "settings"}}active{{end}}"><span class="ico-cog"></span><em>设置</em></a>{{end}}
     </nav>
 
     <div class="userbox">

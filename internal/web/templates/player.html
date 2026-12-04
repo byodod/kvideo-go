@@ -1,12 +1,32 @@
 {{define "page"}}
-<section class="player-page" id="playerRoot" data-id="{{.Extra.id}}" data-source="{{.Extra.source}}" data-episode="{{.Extra.episode}}" data-title="{{.Extra.title}}">
+<section class="player-page" id="playerRoot" data-id="{{.Extra.id}}" data-source="{{.Extra.source}}" data-episode="{{.Extra.episode}}" data-playlist="{{.Extra.playlist}}" data-title="{{.Extra.title}}">
   <div class="player-shell">
-    <div class="video-wrap">
+    <div class="video-wrap" id="videoStage">
       <video id="video" playsinline controls preload="metadata"></video>
       <canvas id="danmakuCanvas" aria-hidden="true"></canvas>
       <div class="player-overlay" id="playerOverlay">
         <span class="spinner big"></span>
         <p id="overlayText">正在探测可用线路…</p>
+        <button id="retryPlayback" class="ghost" type="button" hidden>重试</button>
+      </div>
+      <div class="video-controls" id="videoControls" role="group" aria-label="播放控制" hidden>
+        <input id="seekTimeline" type="range" min="0" max="0" step="0.1" value="0" aria-label="播放进度" disabled>
+        <div class="video-control-row">
+          <button id="togglePlayback" type="button">播放</button>
+          <button id="seekBack" type="button" title="向左方向键" disabled>快退</button>
+          <button id="seekForward" type="button" title="向右方向键" disabled>快进</button>
+          <span id="playbackTime">0:00</span>
+          <div class="video-control-end">
+            <button id="toggleMute" type="button">静音</button>
+            <input id="playbackVolume" type="range" min="0" max="1" step="0.05" value="1" aria-label="音量">
+            <select id="playbackRate" aria-label="播放速度">
+              <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option>
+              <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+            </select>
+            <button id="pipVideo" type="button" hidden>画中画</button>
+            <button id="fullscreenVideo" type="button" hidden>全屏</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -20,11 +40,20 @@
       <button class="ghost small" id="playModeBtn" type="button">模式：VPS</button>
       <button class="ghost small" id="reportWrongBtn" type="button" title="这条线路内容不对">播错了</button>
       <button class="ghost small" id="switchSourceBtn" type="button">换线路</button>
+      <details class="player-danmaku-settings">
+        <summary class="ghost small">弹幕设置</summary>
+        {{template "danmakuPreferences" .}}
+      </details>
     </div>
 
+    <div class="player-sources" id="playerSources" hidden>
+      <label for="playerSourceSelect">聚合片源</label>
+      <select id="playerSourceSelect"></select>
+      <span id="playerSourceStatus" class="muted" role="status"></span>
+    </div>
     <div class="player-lines" id="playerLines"></div>
 
-    <div class="episodes" id="episodeList"></div>
+    <div class="episode-picker" id="episodeList"></div>
 
     <div class="player-stats" id="playerStats">
       <span>线路：<b id="statLine">-</b></span>

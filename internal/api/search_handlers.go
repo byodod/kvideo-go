@@ -108,10 +108,15 @@ func (s *Server) handleSearchStream(w http.ResponseWriter, r *http.Request) {
 	var wg sync.WaitGroup
 
 	for _, src := range selected {
+		select {
+		case sem <- struct{}{}:
+		case <-r.Context().Done():
+			wg.Wait()
+			return
+		}
 		wg.Add(1)
 		go func(src model.Source) {
 			defer wg.Done()
-			sem <- struct{}{}
 			defer func() { <-sem }()
 
 			if r.Context().Err() != nil {
@@ -132,6 +137,10 @@ func (s *Server) handleSearchStream(w http.ResponseWriter, r *http.Request) {
 			res, err := s.client.Search(ctx, src, query, 1)
 			latency := time.Since(start)
 			if err != nil {
+				if r.Context().Err() != nil {
+					return
+				}
+				s.errors.Record("search", "upstream", src.ID, 0)
 				s.scorer.Record(health.Outcome{SourceID: src.ID, Kind: health.KindSearch, OK: false, Latency: latency, Err: err.Error()})
 				done := atomic.AddInt32(&completed, 1)
 				s.sendIfOpen(r, send, searchEvent{Type: "progress", CompletedSources: int(done), TotalSources: len(selected), TotalVideosFound: int(atomic.LoadInt32(&found))})
@@ -141,16 +150,12 @@ func (s *Server) handleSearchStream(w http.ResponseWriter, r *http.Request) {
 
 			score := s.scorer.Score(src.ID)
 			total := atomic.AddInt32(&found, int32(len(res.Items)))
-			for i := range res.Items {
-				res.Items[i].SourceDisplayName = src.Name
-				res.Items[i].SourceHealthScore = score
-				res.Items[i].Latency = int(latency.Milliseconds())
-			}
+			annotateSearchItems(res.Items, src.Name, score, latency)
 			done := atomic.AddInt32(&completed, 1)
 			if len(res.Items) > 0 {
 				s.sendIfOpen(r, send, searchEvent{
 					Type: "videos", Videos: res.Items, Source: src.ID,
-					Latency: int(latency.Milliseconds()),
+					Latency:          int(latency.Milliseconds()),
 					CompletedSources: int(done), TotalSources: len(selected),
 					TotalVideosFound: int(total),
 				})
@@ -172,18 +177,14 @@ func (s *Server) handleSearchStream(w http.ResponseWriter, r *http.Request) {
 				if perr != nil {
 					break
 				}
-				for i := range pageRes.Items {
-					pageRes.Items[i].SourceDisplayName = src.Name
-					pageRes.Items[i].SourceHealthScore = score
-					pageRes.Items[i].Latency = int(latency.Milliseconds())
-				}
+				annotateSearchItems(pageRes.Items, src.Name, score, latency)
 				if len(pageRes.Items) == 0 {
 					break
 				}
 				total = atomic.AddInt32(&found, int32(len(pageRes.Items)))
 				s.sendIfOpen(r, send, searchEvent{
 					Type: "videos", Videos: pageRes.Items, Source: src.ID,
-					Latency: int(latency.Milliseconds()),
+					Latency:          int(latency.Milliseconds()),
 					CompletedSources: int(done), TotalSources: len(selected), TotalVideosFound: int(total),
 				})
 			}
@@ -191,7 +192,18 @@ func (s *Server) handleSearchStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wg.Wait()
-	send(searchEvent{Type: "complete", TotalVideosFound: int(atomic.LoadInt32(&found)), TotalSources: len(selected), MaxPageCount: maxPagesPerSrc})
+	s.sendIfOpen(r, send, searchEvent{Type: "complete", TotalVideosFound: int(atomic.LoadInt32(&found)), TotalSources: len(selected), MaxPageCount: maxPagesPerSrc})
+}
+
+func annotateSearchItems(items []model.VideoItem, name string, score float64, latency time.Duration) {
+	for i := range items {
+		item := &items[i]
+		item.SourceDisplayName = name
+		item.SourceHealthScore = score
+		item.Latency = int(latency.Milliseconds())
+		work := identifyWork(item.Name, item.Year, item.TypeName)
+		item.Work = &work
+	}
 }
 
 func (s *Server) sendIfOpen(r *http.Request, send func(searchEvent), ev searchEvent) {
@@ -239,7 +251,3 @@ func (s *Server) handleDetail(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "data": detail})
 }
-
-
-
-

@@ -113,30 +113,39 @@ func (s Source) DetailPathOrDefault() string {
 	return s.DetailPath
 }
 
+// WorkIdentity carries the attributes used to group records for the same work.
+type WorkIdentity struct {
+	Title string `json:"title"`
+	Year  string `json:"year,omitempty"`
+	Kind  string `json:"kind,omitempty"`
+}
+
 // VideoItem is one search result.
 type VideoItem struct {
-	ID                 FlexString `json:"vod_id"`
-	Name               string `json:"vod_name"`
-	Pic                string `json:"vod_pic,omitempty"`
-	TypeName           string `json:"type_name,omitempty"`
-	Remarks            string `json:"vod_remarks,omitempty"`
-	Year               string `json:"vod_year,omitempty"`
-	Area               string `json:"vod_area,omitempty"`
-	Actor              string `json:"vod_actor,omitempty"`
-	Director           string `json:"vod_director,omitempty"`
-	Content            string `json:"vod_content,omitempty"`
-	Lang               string `json:"vod_lang,omitempty"`
-	Source             string `json:"source"`
-	SourceDisplayName  string `json:"sourceDisplayName,omitempty"`
-	SourceHealthScore  float64 `json:"sourceHealth,omitempty"`
-	Latency            int    `json:"latency,omitempty"`
+	ID                FlexString    `json:"vod_id"`
+	Name              string        `json:"vod_name"`
+	Pic               string        `json:"vod_pic,omitempty"`
+	TypeName          string        `json:"type_name,omitempty"`
+	Remarks           string        `json:"vod_remarks,omitempty"`
+	Year              string        `json:"vod_year,omitempty"`
+	Area              string        `json:"vod_area,omitempty"`
+	Actor             string        `json:"vod_actor,omitempty"`
+	Director          string        `json:"vod_director,omitempty"`
+	Content           string        `json:"vod_content,omitempty"`
+	Lang              string        `json:"vod_lang,omitempty"`
+	Source            string        `json:"source"`
+	SourceDisplayName string        `json:"sourceDisplayName,omitempty"`
+	SourceHealthScore float64       `json:"sourceHealth,omitempty"`
+	Latency           int           `json:"latency,omitempty"`
+	Work              *WorkIdentity `json:"work,omitempty"`
 }
 
 // Episode is one playable episode inside a detail response.
 type Episode struct {
-	Name  string `json:"name"`
-	URL   string `json:"url"`
-	Index int    `json:"index"`
+	Name         string `json:"name"`
+	URL          string `json:"url"`
+	Index        int    `json:"index"`
+	InferredName bool   `json:"inferredName,omitempty"`
 }
 
 // VideoDetail is the resolved detail payload.
@@ -191,19 +200,19 @@ type DetailResponse struct {
 
 // DetailListItem mirrors the raw MacCMS detail row.
 type DetailListItem struct {
-	ID        FlexString `json:"vod_id"`
-	Name      string `json:"vod_name"`
-	Pic       string `json:"vod_pic"`
-	Remarks   string `json:"vod_remarks"`
-	Year      string `json:"vod_year"`
-	Area      string `json:"vod_area"`
-	Actor     string `json:"vod_actor"`
-	Director  string `json:"vod_director"`
-	Content   string `json:"vod_content"`
-	TypeName  string `json:"type_name"`
-	Lang      string `json:"vod_lang"`
-	PlayFrom  string `json:"vod_play_from"`
-	PlayURL   string `json:"vod_play_url"`
+	ID       FlexString `json:"vod_id"`
+	Name     string     `json:"vod_name"`
+	Pic      string     `json:"vod_pic"`
+	Remarks  string     `json:"vod_remarks"`
+	Year     string     `json:"vod_year"`
+	Area     string     `json:"vod_area"`
+	Actor    string     `json:"vod_actor"`
+	Director string     `json:"vod_director"`
+	Content  string     `json:"vod_content"`
+	TypeName string     `json:"type_name"`
+	Lang     string     `json:"vod_lang"`
+	PlayFrom string     `json:"vod_play_from"`
+	PlayURL  string     `json:"vod_play_url"`
 }
 
 // UnmarshalJSON accepts numeric/string/array values for any detail field.
@@ -278,11 +287,11 @@ func ScalarToString(raw json.RawMessage) string {
 type Health struct {
 	SourceID     string    `json:"sourceId"`
 	Name         string    `json:"name"`
-	Score        float64   `json:"score"`        // 0..100, higher is better
-	State        string    `json:"state"`        // closed | half-open | open
-	LatencyMS    int       `json:"latencyMs"`    // EWMA
+	Score        float64   `json:"score"`     // 0..100, higher is better
+	State        string    `json:"state"`     // closed | half-open | open
+	LatencyMS    int       `json:"latencyMs"` // EWMA
 	Samples      int       `json:"samples"`
-	SuccessRate  float64   `json:"successRate"`  // 0..1 over recent window
+	SuccessRate  float64   `json:"successRate"` // 0..1 over recent window
 	FailStreak   int       `json:"failStreak"`
 	LastError    string    `json:"lastError,omitempty"`
 	LastProbe    time.Time `json:"lastProbe,omitempty"`
@@ -305,6 +314,7 @@ type PlayCandidate struct {
 	Bandwidth   int64   `json:"bandwidthBps,omitempty"`
 	Resolution  string  `json:"resolution,omitempty"`
 	Healthy     bool    `json:"healthy"`
+	HLS         bool    `json:"hls,omitempty"`
 	DurationS   float64 `json:"durationS,omitempty"`
 	AdBlocks    int     `json:"adBlocks,omitempty"`
 	AdSeconds   float64 `json:"adSeconds,omitempty"`
@@ -315,6 +325,7 @@ type PlayCandidate struct {
 type StreamProbe struct {
 	URL        string    `json:"url"`
 	OK         bool      `json:"ok"`
+	HLS        bool      `json:"hls,omitempty"`
 	StatusCode int       `json:"statusCode"`
 	TTFBMS     int       `json:"ttfbMs"`
 	TotalMS    int       `json:"totalMs"`
@@ -329,8 +340,3 @@ type StreamProbe struct {
 	Error      string    `json:"error,omitempty"`
 	CheckedAt  time.Time `json:"checkedAt"`
 }
-
-
-
-
-

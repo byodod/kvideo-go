@@ -37,8 +37,8 @@ type Client struct {
 	http     *http.Client
 	insecure *http.Client
 
-	mu     sync.Mutex
-	relax  map[string]bool // hosts known to need InsecureSkipVerify
+	mu    sync.Mutex
+	relax map[string]bool // hosts known to need InsecureSkipVerify
 }
 
 // NewClient builds a client with a tuned transport.
@@ -376,10 +376,11 @@ func ParseEpisodes(raw string) []model.Episode {
 		if link == "" {
 			continue
 		}
-		if name == "" {
+		inferred := name == ""
+		if inferred {
 			name = fmt.Sprintf("第 %d 集", len(out)+1)
 		}
-		out = append(out, model.Episode{Name: name, URL: link, Index: len(out)})
+		out = append(out, model.Episode{Name: name, URL: link, Index: len(out), InferredName: inferred})
 	}
 	return out
 }
@@ -399,6 +400,3 @@ func cleanMediaURL(raw string) string {
 	}
 	return raw
 }
-
-
-

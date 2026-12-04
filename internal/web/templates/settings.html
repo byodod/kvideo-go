@@ -2,11 +2,11 @@
 <section class="settings-page">
   <h1>设置</h1>
 
-  <div class="panel">
-    <div class="panel-head">
-      <h2>视频源</h2>
+  <details class="panel source-settings" id="sourceSettings">
+    <summary class="source-summary">
+      <span class="source-title">视频源</span>
       <span class="muted" id="sourceCount"></span>
-    </div>
+    </summary>
     <div class="table-wrap">
       <table class="table" id="sourceTable">
         <thead>
@@ -24,11 +24,11 @@
       <input type="number" id="sfPriority" placeholder="优先级" value="1" min="1" max="99" />
       <button type="submit">保存视频源</button>
     </form>
-  </div>
+  </details>
 
   <div class="panel">
     <div class="panel-head">
-      <h2>播放模式</h2>
+      <h2>播放设置</h2>
     </div>
     <p class="muted">
       <b>VPS 中转</b>：由服务器取流再转给浏览器，支持广告过滤、分片缓存与防盗链请求头，跨网络兼容性最好（推荐）。<br />
@@ -39,6 +39,31 @@
       <button class="seg-btn" data-mode="direct" type="button">浏览器直连</button>
     </div>
     <p class="muted" id="playModeHint"></p>
+    <label class="episode-page-setting" for="episodesPerPage">每页集数
+      <select id="episodesPerPage">
+        <option value="5">5</option>
+        <option value="10">10</option>
+        <option value="15">15</option>
+        <option value="20">20</option>
+        <option value="30">30</option>
+        <option value="50">50</option>
+      </select>
+    </label>
+    <label class="episode-page-setting" for="seekStep">快进和后退
+      <select id="seekStep">
+        <option value="5">5 秒</option>
+        <option value="10">10 秒</option>
+        <option value="15">15 秒</option>
+        <option value="20">20 秒</option>
+        <option value="30">30 秒</option>
+        <option value="60">60 秒</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head"><h2>弹幕设置</h2></div>
+    {{template "danmakuPreferences" .}}
   </div>
 
   <div class="panel">
@@ -66,6 +91,32 @@
     <div class="import-actions">
       <button id="importJsonBtn" type="button">导入 JSON</button>
       <span class="muted" id="importResult"></span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2>错误日志</h2>
+      <button class="ghost small" id="refreshErrorLog" type="button">刷新</button>
+    </div>
+    <form class="log-settings" id="errorLogForm">
+      <label for="logDays">保留天数
+        <input type="number" id="logDays" min="1" max="90" step="1" required />
+      </label>
+      <label for="logOnFull">达到储存上限时
+        <select id="logOnFull">
+          <option value="overwrite">覆盖最旧日志</option>
+          <option value="pause">暂缓记录，等待旧日志过期</option>
+        </select>
+      </label>
+      <button type="submit">保存日志设置</button>
+    </form>
+    <p class="muted" id="errorLogStatus" role="status"></p>
+    <div class="table-wrap log-table">
+      <table class="table">
+        <thead><tr><th>最近出现时间</th><th>模块</th><th>错误</th><th>位置</th><th>次数</th></tr></thead>
+        <tbody id="errorLogRows"></tbody>
+      </table>
     </div>
   </div>
 

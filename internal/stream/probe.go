@@ -2,14 +2,10 @@ package stream
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
-	"io"
 	"log/slog"
-	"math"
 	"net"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -23,9 +19,9 @@ import (
 type Prober struct {
 	guard   *Guard
 	secure  *http.Client
-	relax   *http.Client
 	timeout time.Duration
 	log     *slog.Logger
+	skipAds bool
 
 	mu    sync.Mutex
 	cache map[string]cachedProbe
@@ -50,22 +46,23 @@ func NewProber(guard *Guard, timeout time.Duration, ttl time.Duration, log *slog
 	if log == nil {
 		log = slog.Default()
 	}
-	mk := func(insecure bool) *http.Client {
-		tr := &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
-			DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			ForceAttemptHTTP2:   true,
-			MaxIdleConns:        128,
-			MaxIdleConnsPerHost: 16,
-			DisableCompression:  true,
-		}
-		if insecure {
-			tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
-		}
-		return &http.Client{Transport: tr}
+	tr := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:   true,
+		MaxIdleConns:        128,
+		MaxIdleConnsPerHost: 16,
+		DisableCompression:  true,
 	}
+	secure := &http.Client{Transport: tr, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 6 {
+			return fmt.Errorf("too many media redirects")
+		}
+		_, err := guard.Validate(req.URL.String())
+		return err
+	}}
 	return &Prober{
-		guard: guard, secure: mk(false), relax: mk(true),
+		guard: guard, secure: secure, skipAds: true,
 		timeout: timeout, ttl: ttl, log: log, cache: map[string]cachedProbe{},
 	}
 }
@@ -73,6 +70,15 @@ func NewProber(guard *Guard, timeout time.Duration, ttl time.Duration, log *slog
 // SetSourceHeaders installs a resolver for per-source request headers, so
 // probing uses the same Referer/User-Agent as playback.
 func (p *Prober) SetSourceHeaders(f func(srcID string) map[string]string) { p.srcHeaders = f }
+
+func (p *Prober) SetSkipAds(skip bool) { p.skipAds = skip }
+
+func (p *Prober) sourceHeaders(id string) map[string]string {
+	if p.srcHeaders == nil || id == "" {
+		return nil
+	}
+	return p.srcHeaders(id)
+}
 
 // Probe inspects one media URL (cached briefly).
 func (p *Prober) Probe(ctx context.Context, raw string) model.StreamProbe {
@@ -96,198 +102,35 @@ func (p *Prober) probeCached(ctx context.Context, raw, srcID string) model.Strea
 	}
 	p.mu.Unlock()
 
-	headers := map[string]string{}
-	if p.srcHeaders != nil && srcID != "" {
-		headers = p.srcHeaders(srcID)
+	res := p.probe(ctx, raw, p.sourceHeaders(srcID))
+	if ctx.Err() != nil {
+		return res
 	}
-	res := p.probe(ctx, raw, headers)
+	ttl := p.ttl
+	if !res.OK && ttl > 20*time.Second {
+		ttl = 20 * time.Second
+	}
 
 	p.mu.Lock()
-	p.cache[key] = cachedProbe{res: res, expires: time.Now().Add(p.ttl)}
+	now := time.Now()
+	if len(p.cache) >= 1024 {
+		var oldest string
+		var expiry time.Time
+		for k, c := range p.cache {
+			if !now.Before(c.expires) {
+				delete(p.cache, k)
+			} else if oldest == "" || c.expires.Before(expiry) {
+				oldest, expiry = k, c.expires
+			}
+		}
+		if len(p.cache) >= 1024 && oldest != "" {
+			delete(p.cache, oldest)
+		}
+	}
+	p.cache[key] = cachedProbe{res: res, expires: now.Add(ttl)}
 	p.mu.Unlock()
 	return res
 }
-
-func (p *Prober) probe(ctx context.Context, raw string, headers map[string]string) model.StreamProbe {
-	res := model.StreamProbe{URL: raw, CheckedAt: time.Now()}
-
-	u, err := p.guard.Validate(raw)
-	if err != nil {
-		res.Error = err.Error()
-		return res
-	}
-
-	pctx, cancel := context.WithTimeout(ctx, p.timeout)
-	defer cancel()
-
-	start := time.Now()
-	body, ttfb, status, err := p.get(pctx, u, "", headers)
-	res.TTFBMS = int(ttfb.Milliseconds())
-	res.StatusCode = status
-	if err != nil {
-		res.Error = err.Error()
-		res.TotalMS = int(time.Since(start).Milliseconds())
-		return res
-	}
-	if status >= 400 {
-		res.Error = fmt.Sprintf("HTTP %d", status)
-		res.TotalMS = int(time.Since(start).Milliseconds())
-		return res
-	}
-
-	trimmed := strings.TrimSpace(string(body))
-	if !strings.HasPrefix(trimmed, "#EXTM3U") && !strings.HasPrefix(trimmed, "#EXT-X-") {
-		// Not HLS: a direct media file. TTFB is the only reliable signal.
-		direct := *u
-		return p.probeDirect(pctx, &res, direct, start, ttfb, headers)
-	}
-
-	m := ParseManifest(trimmed)
-	res.Segments = len(m.Segments)
-	res.Encrypted = m.Encrypted
-	res.OK = true
-
-	mediaURL := *u
-	mediaBody := trimmed
-	if m.Master && len(m.Variants) > 0 {
-		res.Variants = len(m.Variants)
-		res.Resolution = m.Resolution()
-		best := m.BestVariant(1080)
-		if best != nil {
-			vu, err := u.Parse(best.URI)
-			if err == nil {
-				if vbody, vttfb, vstatus, verr := p.get(pctx, vu, "", headers); verr == nil && vstatus == 200 {
-					_ = vttfb
-					mediaURL = *vu
-					mediaBody = strings.TrimSpace(string(vbody))
-					mm := ParseManifest(mediaBody)
-					if len(mm.Segments) > 0 {
-						m = mm
-						res.Segments = len(mm.Segments)
-						if mm.Resolution() != "" {
-							res.Resolution = mm.Resolution()
-						}
-					}
-				}
-			}
-		}
-	}
-
-	if len(m.Segments) > 0 {
-		segRef := m.Segments[0]
-		segURL, err := mediaURL.Parse(segRef)
-		if err == nil {
-			n, segTTFB, _, err := p.getBounded(pctx, segURL, "bytes=0-262143", 256<<10, headers)
-			if err == nil && n > 0 {
-				elapsed := time.Since(start)
-				res.Bandwidth = int64(float64(n) / elapsed.Seconds())
-				_ = segTTFB
-			}
-		}
-	}
-
-	// Duration and advertising analysis for VOD media playlists.
-	if m.EndList {
-		var total float64
-		for _, d := range m.Durations {
-			total += d
-		}
-		res.DurationS = math.Round(total*10) / 10
-		if _, adInfo := DetectAdsAndStrip(mediaBody); adInfo.Detected {
-			res.AdBlocks = adInfo.Blocks
-			res.AdSeconds = adInfo.RemovedSeconds
-			// Duration shown to the viewer must exclude ad breaks.
-			res.DurationS = math.Round((total-adInfo.RemovedSeconds)*10) / 10
-			if res.DurationS < 0 {
-				res.DurationS = 0
-			}
-		}
-	}
-
-	res.TotalMS = int(time.Since(start).Milliseconds())
-	if res.Bandwidth <= 0 && res.TTFBMS > 0 {
-		res.Bandwidth = 1
-	}
-	return res
-}
-
-func (p *Prober) probeDirect(ctx context.Context, res *model.StreamProbe, u url.URL, start time.Time, ttfb time.Duration, headers map[string]string) model.StreamProbe {
-	n, _, status, err := p.getBounded(ctx, &u, "bytes=0-262143", 256<<10, headers)
-	if err != nil {
-		// Some origins reject Range on HEAD-ish probes; still report TTFB.
-		res.OK = ttfb > 0
-		res.StatusCode = status
-		res.TotalMS = int(time.Since(start).Milliseconds())
-		if n == 0 && ttfb == 0 {
-			res.Error = err.Error()
-		}
-		return *res
-	}
-	if status < 200 || status >= 400 {
-		res.OK = false
-		res.StatusCode = status
-		res.Error = fmt.Sprintf("HTTP %d", status)
-		res.TotalMS = int(time.Since(start).Milliseconds())
-		return *res
-	}
-	res.OK = true
-	res.StatusCode = status
-	elapsed := time.Since(start)
-	if elapsed > 0 {
-		res.Bandwidth = int64(float64(n) / elapsed.Seconds())
-	}
-	res.TotalMS = int(elapsed.Milliseconds())
-	return *res
-}
-
-func (p *Prober) get(ctx context.Context, u *url.URL, rangeHeader string, headers map[string]string) ([]byte, time.Duration, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	req.Header.Set("User-Agent", defaultUA)
-	req.Header.Set("Accept", "*/*")
-	if rangeHeader != "" {
-		req.Header.Set("Range", rangeHeader)
-	}
-	applyHeaders(req, headers)
-	start := time.Now()
-	resp, err := p.client().Do(req)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	ttfb := time.Since(start)
-	if err != nil {
-		return nil, ttfb, resp.StatusCode, err
-	}
-	return body, ttfb, resp.StatusCode, nil
-}
-
-func (p *Prober) getBounded(ctx context.Context, u *url.URL, rangeHeader string, limit int64, headers map[string]string) (int64, time.Duration, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	req.Header.Set("User-Agent", defaultUA)
-	req.Header.Set("Accept", "*/*")
-	if rangeHeader != "" {
-		req.Header.Set("Range", rangeHeader)
-	}
-	applyHeaders(req, headers)
-	start := time.Now()
-	resp, err := p.client().Do(req)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	defer resp.Body.Close()
-	n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, limit))
-	ttfb := time.Since(start)
-	return n, ttfb, resp.StatusCode, err
-}
-
-func (p *Prober) client() *http.Client { return p.secure }
 
 // applyHeaders overlays per-source headers, skipping hop-by-hop fields.
 func applyHeaders(req *http.Request, headers map[string]string) {
@@ -362,7 +205,7 @@ func (p *Prober) Race(ctx context.Context, cands []Candidate, n int) (RaceResult
 	defer cancel()
 
 	type outcome struct {
-		idx  int
+		idx   int
 		probe model.StreamProbe
 	}
 	ch := make(chan outcome, n)
@@ -398,7 +241,3 @@ func (p *Prober) Race(ctx context.Context, cands []Candidate, n int) (RaceResult
 	}
 	return RaceResult{Candidate: cands[best.idx], Probe: best.probe}, fmt.Errorf("no healthy candidate")
 }
-
-
-
-

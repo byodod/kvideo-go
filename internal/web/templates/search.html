@@ -7,17 +7,21 @@
       <button class="tab" data-scope="premium" role="tab">高级</button>
       <button class="tab" data-scope="all" role="tab">全部</button>
     </div>
-    <label class="switch"><input type="checkbox" id="onlyPlayable" /> 仅看可播</label>
+    <label class="switch"><input type="checkbox" id="onlyPlayable" checked /> 仅看可播</label>
+    <button type="button" class="ghost small" id="qualitySort" aria-pressed="false">按起播质量排序</button>
+    <span class="muted" id="playableStatus" role="status"></span>
     <div class="search-progress" id="searchProgress">
       <span class="spinner"></span><span id="progressText">正在连接视频源…</span>
     </div>
   </div>
 
-  <div class="search-history" id="searchHistory" hidden></div>
-
-  <div class="filters" id="sourceFilters" aria-label="视频源筛选"></div>
+  <details class="search-filters">
+    <summary>筛选条件</summary>
+    <div class="filters" id="sourceFilters"></div>
+  </details>
 
   <div class="poster-grid" id="results" aria-live="polite"></div>
+  <button type="button" class="ghost" id="morePlayable" hidden>继续检测</button>
 
   <div class="empty-state" id="emptyState" hidden>
     <span class="empty-icon">🎬</span>

@@ -12,6 +12,7 @@ import (
 
 	"kvideo/internal/auth"
 	"kvideo/internal/config"
+	"kvideo/internal/diagnostic"
 	"kvideo/internal/health"
 	"kvideo/internal/model"
 	"kvideo/internal/source"
@@ -25,17 +26,21 @@ type Server struct {
 	store  *source.Store
 	client *source.Client
 	scorer *health.Scorer
+	check  *health.Prober
 	auth   *auth.Manager
 	proxy  *stream.Proxy
 	prober *stream.Prober
 	web    *web.Renderer
 	log    *slog.Logger
+	errors *diagnostic.Store
 
-	loginLimiter  *auth.Limiter
-	searchLimiter *auth.Limiter
-	proxyLimiter  *auth.Limiter
-	apiLimiter    *auth.Limiter
+	loginLimiter     *auth.Limiter
+	searchLimiter    *auth.Limiter
+	proxyLimiter     *auth.Limiter
+	apiLimiter       *auth.Limiter
+	probeLimiter     *auth.Limiter
 	iptvProbeLimiter *auth.Limiter
+	errorLimiter     *auth.Limiter
 
 	detailCache *ttlCache[*model.VideoDetail]
 	doubanCache *ttlCache[[]byte]
@@ -43,7 +48,7 @@ type Server struct {
 
 // New builds the API server.
 func New(cfg *config.Config, store *source.Store, client *source.Client, scorer *health.Scorer,
-	am *auth.Manager, proxy *stream.Proxy, prober *stream.Prober, renderer *web.Renderer, log *slog.Logger) *Server {
+	am *auth.Manager, proxy *stream.Proxy, prober *stream.Prober, renderer *web.Renderer, log *slog.Logger, errorLog *diagnostic.Store) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -55,16 +60,20 @@ func New(cfg *config.Config, store *source.Store, client *source.Client, scorer 
 	}
 	proxy.SetSourceHeaders(headerResolver)
 	prober.SetSourceHeaders(headerResolver)
+	prober.SetSkipAds(cfg.SkipAds)
 	return &Server{
 		cfg: cfg, store: store, client: client, scorer: scorer, auth: am,
-		proxy: proxy, prober: prober, web: renderer, log: log,
-		loginLimiter:  auth.NewLimiter(0.05, 5),
-		searchLimiter: auth.NewLimiter(0.5, 10),
-		proxyLimiter:  auth.NewLimiter(60, 240),
-		apiLimiter:    auth.NewLimiter(2, 40),
+		check: health.NewProber(client, scorer, cfg.Probe.Interval, cfg.Probe.Timeout, cfg.Probe.Canary, cfg.Probe.Concurrency, log),
+		proxy: proxy, prober: prober, web: renderer, log: log, errors: errorLog,
+		loginLimiter:     auth.NewLimiter(0.05, 5),
+		searchLimiter:    auth.NewLimiter(0.5, 10),
+		proxyLimiter:     auth.NewLimiter(60, 240),
+		apiLimiter:       auth.NewLimiter(2, 40),
+		probeLimiter:     auth.NewLimiter(6, 60),
 		iptvProbeLimiter: auth.NewLimiter(0.2, 5),
-		detailCache:   newTTLCache[*model.VideoDetail](5 * time.Minute),
-		doubanCache:   newTTLCache[[]byte](45 * time.Minute),
+		errorLimiter:     auth.NewLimiter(0.5, 10),
+		detailCache:      newTTLCache[*model.VideoDetail](5 * time.Minute),
+		doubanCache:      newTTLCache[[]byte](45 * time.Minute),
 	}
 }
 
@@ -83,11 +92,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/detail", s.requireAuth(s.handleDetail))
 
 	mux.HandleFunc("GET /api/play/resolve", s.requireAuth(s.handleResolve))
+	mux.HandleFunc("GET /api/play/backup", s.requireAuth(s.apiLimiter.Middleware(s.handlePlaybackBackup)))
+	mux.HandleFunc("GET /api/play/sources", s.requireAuth(s.apiLimiter.Middleware(s.handlePlaybackSources)))
+	mux.HandleFunc("GET /api/play/ready", s.requireAuth(s.probeLimiter.Middleware(s.handlePlayableResult)))
+	mux.HandleFunc("GET /api/episode/duration", s.requireAuth(s.probeLimiter.Middleware(s.handleEpisodeDuration)))
 	mux.HandleFunc("GET /api/health/sources", s.handleHealth)
+	mux.HandleFunc("POST /api/health/probe", s.requireAuth(s.apiLimiter.Middleware(s.handleHealthProbe)))
 	mux.HandleFunc("GET /api/probe/stream", s.requireAuth(s.handleProbeStream))
 
-	mux.HandleFunc("GET /api/proxy", s.proxyLimiter.Middleware(s.handleProxy))
-	mux.HandleFunc("GET /api/iptv/stream", s.proxyLimiter.Middleware(s.handleIPTVStream))
+	mux.HandleFunc("GET /api/proxy", s.requireAuth(s.proxyLimiter.Middleware(s.handleProxy)))
+	mux.HandleFunc("GET /api/iptv/stream", s.requireAuth(s.proxyLimiter.Middleware(s.handleIPTVStream)))
 	mux.HandleFunc("GET /api/iptv", s.requireAuth(s.handleIPTVPlaylist))
 	mux.HandleFunc("GET /api/iptv/channels", s.requireAuth(s.handleIPTVChannels))
 	mux.HandleFunc("POST /api/iptv/probe", s.requireAuth(s.iptvProbeLimiter.Middleware(s.handleIPTVProbe)))
@@ -96,6 +110,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/douban/image", s.handleDoubanImage)
 	mux.HandleFunc("GET /api/douban/tags", s.apiLimiter.Middleware(s.handleDoubanTags))
 	mux.HandleFunc("POST /api/telemetry/stall", s.requireAuth(s.handleStall))
+	mux.HandleFunc("POST /api/telemetry/error", s.requireAuth(s.errorLimiter.Middleware(s.handleBrowserError)))
+	mux.HandleFunc("GET /api/logs", s.requireAuth(s.handleErrorLog))
+	mux.HandleFunc("PUT /api/logs", s.requireAuth(s.handleErrorLog))
 
 	mux.HandleFunc("GET /api/sources", s.requirePermission("source_management", s.handleSourcesList))
 	mux.HandleFunc("POST /api/sources", s.requirePermission("source_management", s.handleSourcesUpsert))
@@ -111,8 +128,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /search", s.handleSearchPage)
 	mux.HandleFunc("GET /detail", s.handleDetailPage)
 	mux.HandleFunc("GET /play", s.handlePlayPage)
+	mux.HandleFunc("GET /player", redirectPage("/play"))
 	mux.HandleFunc("GET /iptv", s.handleIPTVPage)
 	mux.HandleFunc("GET /library", s.handleLibraryPage)
+	mux.HandleFunc("GET /favorites", redirectPage("/library"))
 	mux.HandleFunc("GET /premium", s.handlePremiumPage)
 	mux.HandleFunc("GET /settings", s.handleSettingsPage)
 	mux.HandleFunc("GET /login", s.handleLoginPage)
@@ -123,7 +142,7 @@ func (s *Server) Handler() http.Handler {
 	// returning visitors do not get stale pages after the cutover.
 	mux.HandleFunc("GET /sw.js", s.handleServiceWorker)
 
-	return s.recoverer(s.securityHeaders(s.logRequests(s.auth.Middleware(mux))))
+	return s.recoverer(s.securityHeaders(s.auth.Middleware(s.logRequests(mux))))
 }
 
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
@@ -148,6 +167,7 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
+				s.errors.Record("server", "panic", r.Pattern, http.StatusInternalServerError)
 				s.log.Error("panic", "err", rec, "path", r.URL.Path, "stack", string(debug.Stack()))
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 			}
@@ -211,6 +231,9 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		if strings.HasPrefix(r.URL.Path, "/static/") {
 			return
 		}
+		if rec.status >= 500 && r.Context().Err() == nil && r.URL.Path != "/api/logs" {
+			s.errors.Record("http", "service_error", r.Pattern, rec.status)
+		}
 		s.log.Info("http",
 			"method", r.Method, "path", r.URL.Path, "status", rec.status,
 			"bytes", rec.bytes, "ms", time.Since(start).Milliseconds(),
@@ -236,10 +259,6 @@ func (s *Server) ctx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 10*time.Second)
 }
 
-
-
-
-
 // cacheStatic keeps UI assets fresh enough for upgrades while avoiding
 // redundant re-downloads during a session.
 func cacheStatic(next http.Handler) http.Handler {
@@ -248,10 +267,6 @@ func cacheStatic(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
-
-
-
-
 
 // handleServiceWorker replaces any legacy service worker with a stub that
 // clears caches and unregisters itself.
@@ -270,4 +285,3 @@ self.addEventListener('activate', (event) => {
 });
 `))
 }
-

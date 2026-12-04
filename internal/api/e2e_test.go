@@ -20,6 +20,7 @@ import (
 	"kvideo/internal/api"
 	"kvideo/internal/auth"
 	"kvideo/internal/config"
+	"kvideo/internal/diagnostic"
 	"kvideo/internal/health"
 	"kvideo/internal/model"
 	"kvideo/internal/source"
@@ -62,6 +63,9 @@ func stubUpstream(t *testing.T) *httptest.Server {
 	})
 	mux.HandleFunc("/hls/seg0.ts", func(w http.ResponseWriter, r *http.Request) {
 		payload := bytes.Repeat([]byte("TS"), 128*1024)
+		for offset := 0; offset < len(payload); offset += 188 {
+			payload[offset] = 0x47
+		}
 		w.Header().Set("Content-Type", "video/mp2t")
 		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
 		_, _ = w.Write(payload)
@@ -77,22 +81,22 @@ type appHarness struct {
 	baseURL string
 }
 
-func newHarness(t *testing.T) *appHarness {
+func newHarness(t *testing.T, extraSources ...model.Source) *appHarness {
 	t.Helper()
 	upstream := stubUpstream(t)
 	t.Cleanup(upstream.Close)
 
 	dir := t.TempDir()
 	cfg := &config.Config{
-		Addr:        "127.0.0.1:0",
-		DataDir:     dir,
-		Version:     "test",
-		SiteName:    "KVideo",
-		SiteTitle:   "KVideo Test",
-		SiteDesc:    "test",
-		AdminPass:   "verify-pass",
-		SessionKey:  []byte("0123456789abcdef0123456789abcdef"),
-		MediaProxy:  true,
+		Addr:         "127.0.0.1:0",
+		DataDir:      dir,
+		Version:      "test",
+		SiteName:     "KVideo",
+		SiteTitle:    "KVideo Test",
+		SiteDesc:     "test",
+		AdminPass:    "verify-pass",
+		SessionKey:   []byte("0123456789abcdef0123456789abcdef"),
+		MediaProxy:   true,
 		AllowPrivate: true,
 		MediaCacheMB: 8,
 		CookieSecure: false,
@@ -103,9 +107,14 @@ func newHarness(t *testing.T) *appHarness {
 	}
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	store := source.NewStore(filepath.Join(dir, "sources.json"), []model.Source{
+	sources := []model.Source{
 		{ID: "s1", Name: "桩源", BaseURL: upstream.URL, Priority: 1},
-	})
+	}
+	for _, extra := range extraSources {
+		extra.BaseURL = upstream.URL
+		sources = append(sources, extra)
+	}
+	store := source.NewStore(filepath.Join(dir, "sources.json"), sources)
 	client := source.NewClient()
 	scorer := health.NewScorer()
 	guard := stream.NewGuard(true, nil)
@@ -117,7 +126,11 @@ func newHarness(t *testing.T) *appHarness {
 		t.Fatalf("renderer: %v", err)
 	}
 
-	srv := api.New(cfg, store, client, scorer, am, proxy, prober, renderer, log)
+	errorLog, err := diagnostic.Open(filepath.Join(dir, "error-log.json"))
+	if err != nil {
+		t.Fatalf("error log: %v", err)
+	}
+	srv := api.New(cfg, store, client, scorer, am, proxy, prober, renderer, log, errorLog)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -171,6 +184,12 @@ func TestEndToEndFlow(t *testing.T) {
 	resp, _ := anon.get(t, "/api/detail?id=7&source=s1")
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("anonymous detail status=%d want 401", resp.StatusCode)
+	}
+	for _, path := range []string{"/api/proxy", "/api/iptv/stream"} {
+		resp, _ := anon.get(t, path)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("anonymous %s status=%d want 401", path, resp.StatusCode)
+		}
 	}
 
 	// 2) SSE search streams start + videos + complete.
@@ -234,6 +253,18 @@ func TestEndToEndFlow(t *testing.T) {
 	if !detail.Success || len(detail.Data.Episodes) != 2 {
 		t.Fatalf("detail payload wrong: %s", dbody)
 	}
+	resp, dbody = h.get(t, "/api/episode/duration?id=7&source=s1&episode=1")
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(dbody, []byte("\"duration\":4")) {
+		t.Fatalf("episode duration status=%d body=%s", resp.StatusCode, dbody)
+	}
+	resp, _ = h.get(t, "/api/play/resolve?id=7&source=s1&episode=4")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("out-of-range episode resolved status=%d", resp.StatusCode)
+	}
+	resp, _ = h.get(t, "/player?id=7&source=s1&episode=1&t=3")
+	if resp.Request.URL.Path != "/play" || resp.Request.URL.Query().Get("t") != "3" {
+		t.Fatalf("legacy link lost its target: %s", resp.Request.URL)
+	}
 
 	// 4) Resolver races candidates and returns a proxied best URL.
 	resp, rbody := h.get(t, "/api/play/resolve?id=7&source=s1&episode=0")
@@ -241,7 +272,7 @@ func TestEndToEndFlow(t *testing.T) {
 		t.Fatalf("resolve status=%d body=%s", resp.StatusCode, rbody)
 	}
 	var resolved struct {
-		Best       string               `json:"best"`
+		Best       string                `json:"best"`
 		Candidates []model.PlayCandidate `json:"candidates"`
 	}
 	if err := json.Unmarshal(rbody, &resolved); err != nil {
@@ -331,6 +362,43 @@ func extractFirstURI(t *testing.T, playlist string) string {
 	return ""
 }
 
+func TestPlaybackCarriesAllSourcesAndResolvesPickedEpisode(t *testing.T) {
+	refs := url.Values{"source": {"s1"}, "id": {"7"}, "episode": {"1"}}
+	var sources []model.Source
+	for i := range 21 {
+		id := fmt.Sprintf("extra-%d", i)
+		sources = append(sources, model.Source{ID: id, Name: id})
+		refs.Add("alt", id+":7")
+	}
+	refs.Add("alt", "unconfigured:7")
+	refs.Add("alt", "extra-20:7")
+	h := newHarness(t, sources...)
+	response, body := h.get(t, "/api/play/resolve?"+refs.Encode())
+	var resolved struct {
+		Sources []struct{ ID string }
+	}
+	if err := json.Unmarshal(body, &resolved); err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK || len(resolved.Sources) != 22 || resolved.Sources[21].ID != "extra-20" {
+		t.Fatalf("playback sources status=%d sources=%+v", response.StatusCode, resolved.Sources)
+	}
+	refs.Set("pick", "extra-20")
+	response, body = h.get(t, "/api/play/sources?"+refs.Encode())
+	var picked struct{ Candidates []model.PlayCandidate }
+	if err := json.Unmarshal(body, &picked); err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK || len(picked.Candidates) != 1 || !picked.Candidates[0].Healthy ||
+		picked.Candidates[0].Source != "extra-20" || picked.Candidates[0].EpisodeName != "第02集" {
+		t.Fatalf("targeted same episode status=%d candidates=%+v", response.StatusCode, picked.Candidates)
+	}
+	refs.Set("pick", "unconfigured")
+	if response, _ := h.get(t, "/api/play/sources?"+refs.Encode()); response.StatusCode != http.StatusNotFound {
+		t.Fatalf("unconfigured source status=%d", response.StatusCode)
+	}
+}
+
 func TestLoginRateLimit(t *testing.T) {
 	h := newHarness(t)
 	limited := false
@@ -377,5 +445,3 @@ func TestTemplatesRender(t *testing.T) {
 func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
-
-

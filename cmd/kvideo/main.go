@@ -16,6 +16,7 @@ import (
 	"kvideo/internal/api"
 	"kvideo/internal/auth"
 	"kvideo/internal/config"
+	"kvideo/internal/diagnostic"
 	"kvideo/internal/health"
 	"kvideo/internal/source"
 	"kvideo/internal/stream"
@@ -77,13 +78,25 @@ func main() {
 		os.Exit(1)
 	}
 
-	srv := api.New(cfg, store, client, scorer, am, proxy, streamProber, renderer, log)
+	errorLog, err := diagnostic.Open(filepath.Join(cfg.DataDir, "error-log.json"))
+	if err != nil {
+		log.Warn("error log unavailable", "err", err)
+	} else {
+		logCtx, stopLog := context.WithCancel(context.Background())
+		logDone := make(chan struct{})
+		go func() {
+			defer close(logDone)
+			errorLog.Run(logCtx, log)
+		}()
+		defer func() {
+			stopLog()
+			<-logDone
+		}()
+	}
+	srv := api.New(cfg, store, client, scorer, am, proxy, streamProber, renderer, log, errorLog)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	prober := health.NewProber(client, store, scorer, cfg.Probe.Interval, cfg.Probe.Timeout, cfg.Probe.Canary, cfg.Probe.Concurrency, log)
-	go prober.Run(ctx)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,
@@ -121,5 +134,3 @@ func main() {
 		_ = httpSrv.Shutdown(shutdownCtx)
 	}
 }
-
-

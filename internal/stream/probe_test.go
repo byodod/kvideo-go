@@ -37,7 +37,11 @@ func TestProbeHealthyHLS(t *testing.T) {
 	})
 	mux.HandleFunc("/seg0.ts", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "video/mp2t")
-		_, _ = w.Write(make([]byte, 256<<10))
+		data := make([]byte, 256<<10)
+		for offset := 0; offset < len(data); offset += 188 {
+			data[offset] = 0x47
+		}
+		_, _ = w.Write(data)
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -55,5 +59,32 @@ func TestProbeHealthyHLS(t *testing.T) {
 	}
 	if res.Bandwidth <= 0 {
 		t.Fatalf("bandwidth=%d want >0", res.Bandwidth)
+	}
+}
+
+func TestProbeRejectsHTMLAndBrokenHLS(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<!doctype html><html>播放页</html>")
+	})
+	mux.HandleFunc("/html.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "#EXTM3U\n#EXTINF:4,\npage\n#EXT-X-ENDLIST\n")
+	})
+	mux.HandleFunc("/missing.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "#EXTM3U\n#EXTINF:4,\nmissing.ts\n#EXT-X-ENDLIST\n")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	p := NewProber(NewGuard(true, nil), 2*time.Second, time.Minute, nil)
+	for _, path := range []string{"/page", "/html.m3u8", "/missing.m3u8"} {
+		t.Run(path, func(t *testing.T) {
+			if result := p.Probe(context.Background(), srv.URL+path); result.OK || result.Error == "" {
+				t.Fatalf("invalid media marked playable: %+v", result)
+			}
+		})
+	}
+	if duration, direct := p.Duration(context.Background(), srv.URL+"/missing.m3u8", ""); duration != 4 || direct {
+		t.Fatalf("duration requires only the VOD manifest; got %v, %v", duration, direct)
 	}
 }

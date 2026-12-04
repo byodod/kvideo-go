@@ -3,7 +3,7 @@ package health
 import (
 	"context"
 	"log/slog"
-	"math/rand"
+	"slices"
 	"sync"
 	"time"
 
@@ -11,11 +11,9 @@ import (
 	"kvideo/internal/source"
 )
 
-// Prober actively polls every enabled source so that health data exists even
-// when nobody is searching, and so that recovered sources leave the breaker.
+// Prober runs small, rate-limited checks requested by an active viewer.
 type Prober struct {
 	client      *source.Client
-	store       *source.Store
 	scorer      *Scorer
 	interval    time.Duration
 	timeout     time.Duration
@@ -23,12 +21,13 @@ type Prober struct {
 	concurrency int
 	log         *slog.Logger
 
-	mu   sync.Mutex
-	last map[string]time.Time
+	mu        sync.Mutex
+	last      map[string]time.Time
+	nextBatch time.Time
 }
 
 // NewProber wires a prober.
-func NewProber(client *source.Client, store *source.Store, scorer *Scorer, interval, timeout time.Duration, canary string, concurrency int, log *slog.Logger) *Prober {
+func NewProber(client *source.Client, scorer *Scorer, interval, timeout time.Duration, canary string, concurrency int, log *slog.Logger) *Prober {
 	if interval <= 0 {
 		interval = 5 * time.Minute
 	}
@@ -36,7 +35,7 @@ func NewProber(client *source.Client, store *source.Store, scorer *Scorer, inter
 		timeout = 8 * time.Second
 	}
 	if concurrency <= 0 {
-		concurrency = 4
+		concurrency = 2
 	}
 	if canary == "" {
 		canary = "你好"
@@ -45,85 +44,76 @@ func NewProber(client *source.Client, store *source.Store, scorer *Scorer, inter
 		log = slog.Default()
 	}
 	return &Prober{
-		client: client, store: store, scorer: scorer,
+		client: client, scorer: scorer,
 		interval: interval, timeout: timeout, canary: canary,
-		concurrency: concurrency, log: log, last: map[string]time.Time{},
+		concurrency: min(concurrency, 3), log: log, last: map[string]time.Time{},
 	}
 }
 
-// Run blocks until ctx is cancelled, probing on a jittered interval.
-func (p *Prober) Run(ctx context.Context) {
-	// First pass shortly after boot so the dashboard is populated quickly.
-	select {
-	case <-time.After(20 * time.Second):
-	case <-ctx.Done():
-		return
+// Check samples the least recently checked sources while the request is active.
+func (p *Prober) Check(ctx context.Context, allowed []model.Source) int {
+	if ctx.Err() != nil {
+		return 0
 	}
-	p.ProbeAll(ctx)
-
-	for {
-		jitter := time.Duration(rand.Int63n(int64(p.interval) / 4))
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(p.interval + jitter):
-			p.ProbeAll(ctx)
-		}
-	}
-}
-
-// ProbeAll probes every enabled source once with bounded concurrency.
-func (p *Prober) ProbeAll(ctx context.Context) {
-	list := p.store.Enabled()
-	sem := make(chan struct{}, p.concurrency)
+	batch := p.reserve(allowed)
 	var wg sync.WaitGroup
-	for _, src := range list {
-		if !p.due(src) {
-			continue
-		}
-		wg.Add(1)
-		go func(src model.Source) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			p.ProbeOne(ctx, src)
-		}(src)
+	for _, src := range batch {
+		wg.Go(func() { p.probe(ctx, src) })
 	}
 	wg.Wait()
+	return len(batch)
 }
 
-func (p *Prober) due(src model.Source) bool {
-	if src.Probe != nil && src.Probe.Disabled {
-		return false
-	}
+func (p *Prober) reserve(allowed []model.Source) []model.Source {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	last, ok := p.last[src.ID]
-	if !ok || time.Since(last) > p.interval {
-		p.last[src.ID] = time.Now()
-		return true
+	now := time.Now()
+	if now.Before(p.nextBatch) {
+		return nil
 	}
-	return false
+	sources := slices.Clone(allowed)
+	slices.SortStableFunc(sources, func(a, b model.Source) int { return p.last[a.ID].Compare(p.last[b.ID]) })
+	batch := make([]model.Source, 0, p.concurrency)
+	for _, src := range sources {
+		if !src.IsEnabled() || (src.Probe != nil && src.Probe.Disabled) {
+			continue
+		}
+		interval := p.interval
+		if src.Probe != nil && src.Probe.IntervalMS > 0 {
+			interval = max(interval, time.Duration(src.Probe.IntervalMS)*time.Millisecond)
+		}
+		if now.Sub(p.last[src.ID]) < interval || !p.scorer.Allow(src.ID) {
+			continue
+		}
+		p.last[src.ID] = now
+		batch = append(batch, src)
+		if len(batch) == p.concurrency {
+			break
+		}
+	}
+	if len(batch) > 0 {
+		p.nextBatch = now.Add(20 * time.Second)
+	}
+	return batch
 }
 
-// ProbeOne runs a canary search against one source and records the result.
-func (p *Prober) ProbeOne(ctx context.Context, src model.Source) {
+func (p *Prober) probe(ctx context.Context, src model.Source) {
+	if ctx.Err() != nil {
+		return
+	}
 	canary := p.canary
 	if src.Probe != nil && src.Probe.Canary != "" {
 		canary = src.Probe.Canary
 	}
-	timeout := p.timeout
-	if src.Probe != nil && src.Probe.IntervalMS > 0 {
-		// per-source interval is applied by the scheduler in future revisions
-		_ = src.Probe.IntervalMS
-	}
-
-	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	probeCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 
 	start := time.Now()
 	_, err := p.client.Search(probeCtx, src, canary, 1)
 	latency := time.Since(start)
+	if ctx.Err() != nil {
+		return
+	}
 
 	if err != nil {
 		p.scorer.RecordProbe(src.ID, false, latency, err.Error())

@@ -11,39 +11,39 @@ import (
 
 // pageData is the common view model handed to every template.
 type pageData struct {
-	Title    string
-	SiteName string
-	SiteDesc string
-	Version  string
-	Page     string
-	Query    string
-	Authed   bool
-	IsAdmin  bool
-	HasGate  bool
-	HasPremium bool
+	Title          string
+	SiteName       string
+	SiteDesc       string
+	Version        string
+	Page           string
+	Query          string
+	Authed         bool
+	IsAdmin        bool
+	HasGate        bool
+	HasPremium     bool
 	PremiumAllowed bool
 	PremiumSources []string
 	AssetVer       string
-	Session  *auth.Session
-	Extra    map[string]string
+	Session        *auth.Session
+	Extra          map[string]string
 }
 
 func (s *Server) page(r *http.Request, name, title string) pageData {
 	sess := s.session(r)
 	return pageData{
-		Title:    title,
-		SiteName: s.cfg.SiteName,
-		SiteDesc: s.cfg.SiteDesc,
-		Version:  s.cfg.Version,
-		Page:     name,
-		Authed:   sess != nil,
-		IsAdmin:  s.isAdmin(r),
-	HasGate:  s.auth.HasAdminGate(),
-		HasPremium: s.auth.HasPremiumGate(),
+		Title:          title,
+		SiteName:       s.cfg.SiteName,
+		SiteDesc:       s.cfg.SiteDesc,
+		Version:        s.cfg.Version,
+		Page:           name,
+		Authed:         sess != nil,
+		IsAdmin:        s.isAdmin(r),
+		HasGate:        s.auth.HasAdminGate(),
+		HasPremium:     s.auth.HasPremiumGate(),
 		PremiumAllowed: s.premiumAllowed(r),
 		AssetVer:       s.web.AssetVersion(),
-		Session:  sess,
-		Extra:    map[string]string{},
+		Session:        sess,
+		Extra:          map[string]string{},
 	}
 }
 
@@ -113,8 +113,19 @@ func (s *Server) handlePlayPage(w http.ResponseWriter, r *http.Request) {
 	data.Extra["id"] = q.Get("id")
 	data.Extra["source"] = q.Get("source")
 	data.Extra["episode"] = q.Get("episode")
+	data.Extra["playlist"] = q.Get("pl")
 	data.Extra["title"] = q.Get("title")
 	s.render(w, "player", data)
+}
+
+func redirectPage(path string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" {
+			http.Redirect(w, r, path+"?"+r.URL.RawQuery, http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, path, http.StatusFound)
+	}
 }
 
 func (s *Server) handleIPTVPage(w http.ResponseWriter, r *http.Request) {
@@ -174,5 +185,3 @@ func (s *Server) handlePremiumPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, "premium", data)
 }
-
-

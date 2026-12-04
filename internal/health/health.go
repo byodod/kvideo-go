@@ -304,7 +304,7 @@ func (s *Scorer) Rank(sources []model.Source) []model.Source {
 		ps = append(ps, pair{src: src, score: s.Score(src.ID)})
 	}
 	sort.SliceStable(ps, func(i, j int) bool {
-		if math.Abs(ps[i].score-ps[j].score) > 0.5 {
+		if ps[i].score != ps[j].score {
 			return ps[i].score > ps[j].score
 		}
 		if ps[i].src.Priority != ps[j].src.Priority {

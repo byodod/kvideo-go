@@ -3,19 +3,21 @@
   <div class="section-head">
     <h1><span class="ico-pulse"></span> 视频源健康度</h1>
     <div class="health-actions">
-      <label class="switch"><input type="checkbox" id="autoRefresh" checked /> 自动刷新</label>
+      <label class="switch"><input type="checkbox" id="autoRefresh" checked /> 自动刷新记录</label>
       <button class="ghost small" id="refreshHealth" type="button">立即刷新</button>
+      <button class="ghost small" id="probeHealth" type="button">检测一批片源</button>
     </div>
   </div>
 
+  <p class="muted" id="healthProbeStatus" role="status" hidden></p>
   <div class="health-cards" id="healthCards"></div>
 
   <div class="panel">
     <div class="panel-head"><h2>说明</h2></div>
     <ul class="notes">
       <li><b>健康分</b> = 50% 成功率 + 30% 延迟 + 20% 播放成功率（0–100）。</li>
-      <li>连续 3 次失败会熔断该源，30 秒后自动半开探测；恢复后自动重新参与聚合。</li>
-      <li>后台每 5 分钟主动探测一次（可用 <code>PROBE_INTERVAL_MS</code> 调整），无需人工搜索。</li>
+      <li>连续 3 次失败会暂时跳过该源。冷却结束后，下次搜索或主动检测可试连一次。</li>
+      <li>真实搜索和播放会更新健康记录，也可以手动检测少量片源。空闲时停发片源探测请求。</li>
       <li>播放器卡顿会回报 <code>/api/telemetry/stall</code>，实时给对应源扣分。</li>
     </ul>
   </div>

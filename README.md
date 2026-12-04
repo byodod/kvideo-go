@@ -77,7 +77,7 @@ ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine=frequency=
 | `SUBSCRIPTION_URLS` | 启动时自动拉取的订阅地址（逗号分隔） |
 | `IPTV_SOURCES` | 直播源地址（M3U / TXT / JSON） |
 | `KVIDEO_DANMAKU_UPSTREAM` | 弹幕后端地址 |
-| `PROBE_INTERVAL_MS` / `PROBE_TIMEOUT_MS` / `PROBE_CANARY` | 主动探测节奏 |
+| `PROBE_INTERVAL_MS` / `PROBE_TIMEOUT_MS` / `PROBE_CANARY` | 手动源健康检测的冷却间隔、超时和探测词 |
 | `MEDIA_CACHE_MB` / `MEDIA_PREFETCH` / `MEDIA_SKIP_ADS` | 播放优化与广告跳过 |
 | `PROXY_ALLOW_PRIVATE` / `PROXY_ALLOW_HOSTS` | SSRF 策略（公网部署必须保持 false） |
 | `COOKIE_SECURE` / `TRUST_PROXY` | 部署相关 |

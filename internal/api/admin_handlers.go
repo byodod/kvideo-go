@@ -25,6 +25,10 @@ func (s *Server) handleSourcesUpsert(w http.ResponseWriter, r *http.Request) {
 	}
 	src.Name = strings.TrimSpace(src.Name)
 	src.BaseURL = strings.TrimRight(strings.TrimSpace(src.BaseURL), "/")
+	if src.IsTelegram() {
+		writeError(w, http.StatusBadRequest, "Telegram 片源功能已移除")
+		return
+	}
 	if src.Name == "" || src.BaseURL == "" {
 		writeError(w, http.StatusBadRequest, "name and baseUrl are required")
 		return

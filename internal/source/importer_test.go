@@ -83,6 +83,31 @@ func TestImportMerge(t *testing.T) {
 	}
 }
 
+func TestRetiredTelegramSourcesAreSkipped(t *testing.T) {
+	const payload = `[
+		{"id":"vod","name":"视频源","baseUrl":"https://example.com/api"},
+		{"id":"tg-example","kind":"telegram","baseUrl":"https://example.invalid/channel"}
+	]`
+	parsed, err := ParseSourcePayload([]byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(filepath.Join(t.TempDir(), "sources.json"), parsed)
+	if got := store.List(); len(got) != 1 || got[0].ID != "vod" {
+		t.Fatalf("source registry after startup: %+v", got)
+	}
+	result, err := Import(store, parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Imported != 0 || result.Updated != 1 || result.Total != 1 {
+		t.Fatalf("legacy import: %+v", result)
+	}
+	if _, ok := store.Get("tg-example"); ok {
+		t.Fatal("legacy source was restored by import")
+	}
+}
+
 func TestSlugify(t *testing.T) {
 	cases := map[string]string{
 		"Hello World": "hello-world",

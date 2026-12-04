@@ -167,6 +167,9 @@ func normalizeSources(in []model.Source) []model.Source {
 	out := make([]model.Source, 0, len(in))
 	seen := make(map[string]bool, len(in))
 	for i, s := range in {
+		if s.IsTelegram() {
+			continue
+		}
 		s.Name = strings.TrimSpace(s.Name)
 		s.BaseURL = strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
 		if s.BaseURL == "" {

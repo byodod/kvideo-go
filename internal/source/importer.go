@@ -92,7 +92,7 @@ func Import(store *Store, incoming []model.Source) (ImportResult, error) {
 	for _, in := range incoming {
 		in.Name = strings.TrimSpace(in.Name)
 		in.BaseURL = strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
-		if in.BaseURL == "" {
+		if in.IsTelegram() || in.BaseURL == "" {
 			continue
 		}
 		if in.Name == "" {

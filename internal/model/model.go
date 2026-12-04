@@ -64,11 +64,14 @@ func (f *FlexString) UnmarshalJSON(b []byte) error {
 // String returns the underlying value.
 func (f FlexString) String() string { return string(f) }
 
+const SourceTelegram = "telegram"
+
 // Source is one configured VOD API endpoint.
 type Source struct {
 	ID         string            `json:"id"`
 	Name       string            `json:"name"`
 	BaseURL    string            `json:"baseUrl"`
+	Kind       string            `json:"kind,omitempty"` // identifies retired Telegram entries in older configs
 	SearchPath string            `json:"searchPath,omitempty"`
 	DetailPath string            `json:"detailPath,omitempty"`
 	Headers    map[string]string `json:"headers,omitempty"`
@@ -88,6 +91,8 @@ type SourceProbe struct {
 
 // IsEnabled reports whether the source is switched on (default true).
 func (s Source) IsEnabled() bool { return s.Enabled == nil || *s.Enabled }
+
+func (s Source) IsTelegram() bool { return s.Kind == SourceTelegram }
 
 // GroupOrDefault normalises the group name.
 func (s Source) GroupOrDefault() string {

@@ -1,0 +1,9 @@
+# Build the application from source and its embedded assets.
+**
+!go.mod
+!go.sum
+!cmd
+!cmd/kvideo
+!cmd/kvideo/**
+!internal
+!internal/**

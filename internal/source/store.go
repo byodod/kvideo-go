@@ -26,7 +26,7 @@ type Store struct {
 // NewStore builds a store. path may be empty to disable persistence.
 func NewStore(path string, initial []model.Source) *Store {
 	s := &Store{path: path, byID: map[string]model.Source{}}
-	s.replaceLocked(initial)
+	s.replaceLocked(sanitize(initial))
 	return s
 }
 
@@ -129,7 +129,7 @@ func sanitize(in []model.Source) []model.Source {
 	for i, s := range in {
 		s.Name = strings.TrimSpace(s.Name)
 		s.BaseURL = strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
-		if s.BaseURL == "" {
+		if s.IsTelegram() || s.BaseURL == "" {
 			continue
 		}
 		if s.ID == "" {

@@ -3,7 +3,9 @@
 package web
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -21,12 +23,17 @@ var pageNames = []string{"home", "search", "detail", "player", "iptv", "settings
 
 // Renderer holds one template set per page (layout + page body).
 type Renderer struct {
-	pages map[string]*template.Template
+	pages      map[string]*template.Template
+	assetVer   string
 }
+
+// AssetVersion returns a short hash of the embedded static assets, used as a
+// cache-busting query parameter.
+func (r *Renderer) AssetVersion() string { return r.assetVer }
 
 // New parses every page template.
 func New() (*Renderer, error) {
-	r := &Renderer{pages: map[string]*template.Template{}}
+	r := &Renderer{pages: map[string]*template.Template{}, assetVer: assetVersion()}
 	funcs := template.FuncMap{
 		"year": func() int { return time.Now().Year() },
 		"json": func(v any) template.JS {
@@ -87,3 +94,25 @@ func HasStatic(name string) bool {
 
 
 
+
+// assetVersion hashes the embedded static directory so asset URLs change on
+// every build and browsers never run stale JS after a deploy.
+func assetVersion() string {
+	h := sha256.New()
+	entries, err := fs.ReadDir(content, "static")
+	if err != nil {
+		return "0"
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		b, err := fs.ReadFile(content, "static/"+e.Name())
+		if err != nil {
+			continue
+		}
+		h.Write([]byte(e.Name()))
+		h.Write(b)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:10]
+}

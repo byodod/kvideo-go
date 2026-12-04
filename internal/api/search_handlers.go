@@ -39,6 +39,7 @@ func (s *Server) handleSearchStream(w http.ResponseWriter, r *http.Request) {
 		Query   string   `json:"query"`
 		Sources []string `json:"sources"`
 		Page    int      `json:"page"`
+		Scope   string   `json:"scope"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
@@ -53,12 +54,21 @@ func (s *Server) handleSearchStream(w http.ResponseWriter, r *http.Request) {
 		query = query[:100]
 	}
 
+	// Scope isolation: normal visitors can only ever search normal sources.
+	scope := body.Scope
+	if !s.premiumAllowed(r) {
+		scope = "normal"
+	}
+	if strings.TrimSpace(scope) == "" {
+		scope = "normal"
+	}
 	var selected []model.Source
 	if len(body.Sources) > 0 {
 		selected = s.filterSearchSources(r, body.Sources)
 	} else {
 		selected = s.visibleSources(r, s.store.Enabled())
 	}
+	selected = filterByScope(selected, scope)
 	if len(selected) == 0 {
 		writeError(w, http.StatusBadRequest, "no valid sources")
 		return
@@ -229,6 +239,7 @@ func (s *Server) handleDetail(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "data": detail})
 }
+
 
 
 

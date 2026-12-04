@@ -167,17 +167,77 @@
   }
 
   /* ---------------- search (SSE over POST) ---------------- */
+  const SEARCH_KEY = 'kvideo:searches';
+  const pushSearch = (q) => {
+    q = String(q || '').trim();
+    if (!q) return;
+    const list = store.read(SEARCH_KEY, []).filter((x) => x !== q);
+    list.unshift(q);
+    store.write(SEARCH_KEY, list.slice(0, 12));
+  };
+
+  function renderSearchHistory(onPick) {
+    const box = $('#searchHistory');
+    if (!box) return;
+    const list = store.read(SEARCH_KEY, []);
+    if (!list.length) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = '<span class="muted">最近搜索</span>' + list.map((q) => `
+      <button class="tag" data-q="${esc(q)}">${esc(q)}</button>`).join('') +
+      '<button class="ghost small" id="clearSearchHistory" type="button">清空</button>';
+    box.querySelectorAll('.tag').forEach((btn) => {
+      btn.addEventListener('click', () => onPick(btn.dataset.q));
+    });
+    const clear = box.querySelector('#clearSearchHistory');
+    if (clear) {
+      clear.addEventListener('click', () => {
+        store.write(SEARCH_KEY, []);
+        renderSearchHistory(onPick);
+      });
+    }
+  }
+
   async function initSearch() {
-    const query = new URLSearchParams(location.search).get('q') || '';
+    const params = new URLSearchParams(location.search);
+    const query = params.get('q') || '';
     const results = $('#results');
     const filters = $('#sourceFilters');
     const progress = $('#progressText');
     const empty = $('#emptyState');
+    const premiumUser = document.body.dataset.premium === '1';
+    let scope = params.get('scope') || 'normal';
+    if (!premiumUser) scope = 'normal';
+
+    const scopeBox = $('#scopeTabs');
+    if (scopeBox) {
+      if (!premiumUser) {
+        scopeBox.hidden = true;
+      } else {
+        scopeBox.hidden = false;
+        scopeBox.querySelectorAll('.tab').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.scope === scope);
+          btn.addEventListener('click', () => {
+            const next = new URLSearchParams(location.search);
+            next.set('scope', btn.dataset.scope);
+            location.href = '/search?' + next.toString();
+          });
+        });
+      }
+    }
+
+    const pickHistory = (q) => { location.href = '/search?q=' + encodeURIComponent(q); };
+    renderSearchHistory(pickHistory);
+
     if (!query) {
       $('#searchProgress').remove();
       empty.hidden = false;
       return;
     }
+    pushSearch(query);
+    renderSearchHistory(pickHistory);
 
     const seen = new Set();
     const bySource = new Map();
@@ -261,7 +321,7 @@
       const res = await fetch('/api/search/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query }),
+        body: JSON.stringify({ query, scope }),
       });
       if (res.status === 401) {
         location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
@@ -530,11 +590,36 @@
     const overlayText = $('#overlayText');
 
     const state = { candidates: [], current: 0, hls: null, stallTimer: null, stalls: 0 };
+    const startAt = Number(new URLSearchParams(location.search).get('t') || 0);
 
     const setOverlay = (text, show = true) => {
       overlay.hidden = !show;
       overlayText.textContent = text;
     };
+
+    // Persist playback position so 历史 can resume where the viewer stopped.
+    let lastSaved = 0;
+    const saveProgress = (force) => {
+      const now = Date.now();
+      if (!force && now - lastSaved < 5000) return;
+      lastSaved = now;
+      if (!video.duration || !isFinite(video.duration)) return;
+      const entry = {
+        id, source,
+        title: $('#playerTitle').textContent || title,
+        poster: (state.candidates[state.current] || {}).poster || '',
+        episode,
+        position: Math.floor(video.currentTime || 0),
+        duration: Math.floor(video.duration || 0),
+        watchedAt: now,
+      };
+      const list = store.read(HIST_KEY, []).filter((x) => !(String(x.id) === String(id) && x.source === source));
+      list.unshift(entry);
+      store.write(HIST_KEY, list.slice(0, 200));
+    };
+    video.addEventListener('timeupdate', () => saveProgress(false));
+    video.addEventListener('pause', () => saveProgress(true));
+    window.addEventListener('beforeunload', () => saveProgress(true));
 
     const stats = (c) => {
       $('#statLine').textContent = c.playlist || '-';
@@ -569,7 +654,12 @@
       video.removeAttribute('src');
       video.load();
 
-      const onReady = () => setOverlay('', false);
+      const onReady = () => {
+        if (startAt > 0 && isFinite(video.duration) && startAt < video.duration - 3) {
+          try { video.currentTime = startAt; } catch (e) { /* ignore */ }
+        }
+        setOverlay('', false);
+      };
       const tryPlay = () => video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
       if (window.Hls && window.Hls.isSupported()) {
         const hls = new window.Hls({
@@ -650,8 +740,10 @@
         return;
       }
       $('#playerTitle').textContent = data.detail?.name || title;
-      recordHistory({ id, source, title: data.detail?.name || title, poster: data.detail?.pic || '', remarks: '' });
-      $('#playerSubtitle').textContent = `${state.candidates.length} 条线路可用 · 已自动选择最优`;
+      $('#playerSubtitle').textContent = data.playable === false
+        ? `${state.candidates.length} 条线路，均未能通过可播检测`
+        : `${state.candidates.length} 条线路可用 · 已自动选择最优`;
+      saveProgress(true);
 
       $('#playerLines').innerHTML = state.candidates.map((c, i) => `
         <button class="pl-chip ${i === 0 ? 'active' : ''}" data-idx="${i}">
@@ -709,7 +801,11 @@
         }).catch(() => { dmToggle.textContent = '弹幕：不可用'; });
       }
 
-      play(0);
+      if (data.playable === false) {
+        setOverlay('线路暂不可播：' + (data.raceError || '源站拒绝或超时，可手动换线路试试'));
+      } else {
+        play(0);
+      }
     } catch (err) {
       setOverlay('解析失败：' + err.message);
     }
@@ -1101,18 +1197,30 @@
 
     const render = () => {
       const items = tab === 'favs' ? favList() : store.read(HIST_KEY, []);
-      grid.innerHTML = items.map((it) => posterCard({
-        title: it.title,
-        cover: it.poster ? `/api/douban/image?url=${encodeURIComponent(it.poster)}` : '',
-        rate: '',
-        href: `/detail?id=${encodeURIComponent(it.id)}&source=${encodeURIComponent(it.source)}&title=${encodeURIComponent(it.title)}`,
-        fav: { id: it.id, source: it.source, title: it.title, poster: it.poster || '', remarks: it.remarks || '' },
-        badges: [
-          `<span class="badge">${esc((window.__SOURCES__ || {})[it.source] || it.source)}</span>`,
-          it.remarks ? `<span class="badge">${esc(it.remarks)}</span>` : '',
-          it.watchedAt ? `<span class="badge">${new Date(it.watchedAt).toLocaleDateString('zh-CN')}</span>` : '',
-        ],
-      })).join('');
+      grid.innerHTML = items.map((it) => {
+        const isHist = tab === 'history';
+        const href = isHist
+          ? `/play?id=${encodeURIComponent(it.id)}&source=${encodeURIComponent(it.source)}&episode=${encodeURIComponent(it.episode ?? 0)}&t=${encodeURIComponent(it.position || 0)}&title=${encodeURIComponent(it.title)}`
+          : `/detail?id=${encodeURIComponent(it.id)}&source=${encodeURIComponent(it.source)}&title=${encodeURIComponent(it.title)}`;
+        const badges = [`<span class="badge">${esc((window.__SOURCES__ || {})[it.source] || it.source)}</span>`];
+        if (it.remarks) badges.push(`<span class="badge">${esc(it.remarks)}</span>`);
+        if (isHist) {
+          if (it.duration) {
+            const pct = Math.min(100, Math.round(((it.position || 0) / it.duration) * 100));
+            badges.push(`<span class="badge good">看到 ${fmtDur(it.position || 0)} / ${fmtDur(it.duration)} · ${pct}%</span>`);
+          } else if (it.watchedAt) {
+            badges.push(`<span class="badge">${new Date(it.watchedAt).toLocaleDateString('zh-CN')}</span>`);
+          }
+        }
+        return posterCard({
+          title: it.title,
+          cover: it.poster ? `/api/douban/image?url=${encodeURIComponent(it.poster)}` : '',
+          rate: '',
+          href,
+          fav: { id: it.id, source: it.source, title: it.title, poster: it.poster || '', remarks: it.remarks || '' },
+          badges,
+        });
+      }).join('');
       empty.hidden = items.length > 0;
       emptyText.textContent = tab === 'favs' ? '还没有收藏' : '还没有观看记录';
     };
@@ -1190,6 +1298,8 @@
     }
   });
 })();
+
+
 
 
 

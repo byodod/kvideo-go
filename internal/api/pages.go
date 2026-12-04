@@ -23,6 +23,7 @@ type pageData struct {
 	HasPremium bool
 	PremiumAllowed bool
 	PremiumSources []string
+	AssetVer       string
 	Session  *auth.Session
 	Extra    map[string]string
 }
@@ -39,6 +40,8 @@ func (s *Server) page(r *http.Request, name, title string) pageData {
 		IsAdmin:  s.isAdmin(r),
 	HasGate:  s.auth.HasAdminGate(),
 		HasPremium: s.auth.HasPremiumGate(),
+		PremiumAllowed: s.premiumAllowed(r),
+		AssetVer:       s.web.AssetVersion(),
 		Session:  sess,
 		Extra:    map[string]string{},
 	}
@@ -171,3 +174,5 @@ func (s *Server) handlePremiumPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, "premium", data)
 }
+
+

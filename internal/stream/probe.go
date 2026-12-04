@@ -30,6 +30,8 @@ type Prober struct {
 	mu    sync.Mutex
 	cache map[string]cachedProbe
 	ttl   time.Duration
+
+	srcHeaders func(srcID string) map[string]string
 }
 
 type cachedProbe struct {
@@ -68,24 +70,45 @@ func NewProber(guard *Guard, timeout time.Duration, ttl time.Duration, log *slog
 	}
 }
 
+// SetSourceHeaders installs a resolver for per-source request headers, so
+// probing uses the same Referer/User-Agent as playback.
+func (p *Prober) SetSourceHeaders(f func(srcID string) map[string]string) { p.srcHeaders = f }
+
 // Probe inspects one media URL (cached briefly).
 func (p *Prober) Probe(ctx context.Context, raw string) model.StreamProbe {
+	return p.probeCached(ctx, raw, "")
+}
+
+// ProbeFor inspects a media URL using the configured headers of one source.
+func (p *Prober) ProbeFor(ctx context.Context, raw, srcID string) model.StreamProbe {
+	return p.probeCached(ctx, raw, srcID)
+}
+
+func (p *Prober) probeCached(ctx context.Context, raw, srcID string) model.StreamProbe {
+	key := raw
+	if srcID != "" {
+		key = srcID + "|" + raw
+	}
 	p.mu.Lock()
-	if c, ok := p.cache[raw]; ok && time.Now().Before(c.expires) {
+	if c, ok := p.cache[key]; ok && time.Now().Before(c.expires) {
 		p.mu.Unlock()
 		return c.res
 	}
 	p.mu.Unlock()
 
-	res := p.probe(ctx, raw)
+	headers := map[string]string{}
+	if p.srcHeaders != nil && srcID != "" {
+		headers = p.srcHeaders(srcID)
+	}
+	res := p.probe(ctx, raw, headers)
 
 	p.mu.Lock()
-	p.cache[raw] = cachedProbe{res: res, expires: time.Now().Add(p.ttl)}
+	p.cache[key] = cachedProbe{res: res, expires: time.Now().Add(p.ttl)}
 	p.mu.Unlock()
 	return res
 }
 
-func (p *Prober) probe(ctx context.Context, raw string) model.StreamProbe {
+func (p *Prober) probe(ctx context.Context, raw string, headers map[string]string) model.StreamProbe {
 	res := model.StreamProbe{URL: raw, CheckedAt: time.Now()}
 
 	u, err := p.guard.Validate(raw)
@@ -98,7 +121,7 @@ func (p *Prober) probe(ctx context.Context, raw string) model.StreamProbe {
 	defer cancel()
 
 	start := time.Now()
-	body, ttfb, status, err := p.get(pctx, u, "")
+	body, ttfb, status, err := p.get(pctx, u, "", headers)
 	res.TTFBMS = int(ttfb.Milliseconds())
 	res.StatusCode = status
 	if err != nil {
@@ -116,7 +139,7 @@ func (p *Prober) probe(ctx context.Context, raw string) model.StreamProbe {
 	if !strings.HasPrefix(trimmed, "#EXTM3U") && !strings.HasPrefix(trimmed, "#EXT-X-") {
 		// Not HLS: a direct media file. TTFB is the only reliable signal.
 		direct := *u
-		return p.probeDirect(pctx, &res, direct, start, ttfb)
+		return p.probeDirect(pctx, &res, direct, start, ttfb, headers)
 	}
 
 	m := ParseManifest(trimmed)
@@ -133,7 +156,7 @@ func (p *Prober) probe(ctx context.Context, raw string) model.StreamProbe {
 		if best != nil {
 			vu, err := u.Parse(best.URI)
 			if err == nil {
-				if vbody, vttfb, vstatus, verr := p.get(pctx, vu, ""); verr == nil && vstatus == 200 {
+				if vbody, vttfb, vstatus, verr := p.get(pctx, vu, "", headers); verr == nil && vstatus == 200 {
 					_ = vttfb
 					mediaURL = *vu
 					mediaBody = strings.TrimSpace(string(vbody))
@@ -154,7 +177,7 @@ func (p *Prober) probe(ctx context.Context, raw string) model.StreamProbe {
 		segRef := m.Segments[0]
 		segURL, err := mediaURL.Parse(segRef)
 		if err == nil {
-			n, segTTFB, _, err := p.getBounded(pctx, segURL, "bytes=0-262143", 256<<10)
+			n, segTTFB, _, err := p.getBounded(pctx, segURL, "bytes=0-262143", 256<<10, headers)
 			if err == nil && n > 0 {
 				elapsed := time.Since(start)
 				res.Bandwidth = int64(float64(n) / elapsed.Seconds())
@@ -173,6 +196,11 @@ func (p *Prober) probe(ctx context.Context, raw string) model.StreamProbe {
 		if _, adInfo := DetectAdsAndStrip(mediaBody); adInfo.Detected {
 			res.AdBlocks = adInfo.Blocks
 			res.AdSeconds = adInfo.RemovedSeconds
+			// Duration shown to the viewer must exclude ad breaks.
+			res.DurationS = math.Round((total-adInfo.RemovedSeconds)*10) / 10
+			if res.DurationS < 0 {
+				res.DurationS = 0
+			}
 		}
 	}
 
@@ -183,8 +211,8 @@ func (p *Prober) probe(ctx context.Context, raw string) model.StreamProbe {
 	return res
 }
 
-func (p *Prober) probeDirect(ctx context.Context, res *model.StreamProbe, u url.URL, start time.Time, ttfb time.Duration) model.StreamProbe {
-	n, _, status, err := p.getBounded(ctx, &u, "bytes=0-262143", 256<<10)
+func (p *Prober) probeDirect(ctx context.Context, res *model.StreamProbe, u url.URL, start time.Time, ttfb time.Duration, headers map[string]string) model.StreamProbe {
+	n, _, status, err := p.getBounded(ctx, &u, "bytes=0-262143", 256<<10, headers)
 	if err != nil {
 		// Some origins reject Range on HEAD-ish probes; still report TTFB.
 		res.OK = ttfb > 0
@@ -212,7 +240,7 @@ func (p *Prober) probeDirect(ctx context.Context, res *model.StreamProbe, u url.
 	return *res
 }
 
-func (p *Prober) get(ctx context.Context, u *url.URL, rangeHeader string) ([]byte, time.Duration, int, error) {
+func (p *Prober) get(ctx context.Context, u *url.URL, rangeHeader string, headers map[string]string) ([]byte, time.Duration, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, 0, 0, err
@@ -222,6 +250,7 @@ func (p *Prober) get(ctx context.Context, u *url.URL, rangeHeader string) ([]byt
 	if rangeHeader != "" {
 		req.Header.Set("Range", rangeHeader)
 	}
+	applyHeaders(req, headers)
 	start := time.Now()
 	resp, err := p.client().Do(req)
 	if err != nil {
@@ -236,7 +265,7 @@ func (p *Prober) get(ctx context.Context, u *url.URL, rangeHeader string) ([]byt
 	return body, ttfb, resp.StatusCode, nil
 }
 
-func (p *Prober) getBounded(ctx context.Context, u *url.URL, rangeHeader string, limit int64) (int64, time.Duration, int, error) {
+func (p *Prober) getBounded(ctx context.Context, u *url.URL, rangeHeader string, limit int64, headers map[string]string) (int64, time.Duration, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return 0, 0, 0, err
@@ -246,6 +275,7 @@ func (p *Prober) getBounded(ctx context.Context, u *url.URL, rangeHeader string,
 	if rangeHeader != "" {
 		req.Header.Set("Range", rangeHeader)
 	}
+	applyHeaders(req, headers)
 	start := time.Now()
 	resp, err := p.client().Do(req)
 	if err != nil {
@@ -258,6 +288,17 @@ func (p *Prober) getBounded(ctx context.Context, u *url.URL, rangeHeader string,
 }
 
 func (p *Prober) client() *http.Client { return p.secure }
+
+// applyHeaders overlays per-source headers, skipping hop-by-hop fields.
+func applyHeaders(req *http.Request, headers map[string]string) {
+	for k, v := range headers {
+		switch strings.ToLower(k) {
+		case "host", "content-length", "range", "connection", "transfer-encoding":
+			continue
+		}
+		req.Header.Set(k, v)
+	}
+}
 
 // Rank probes URLs with bounded concurrency and returns them best-first.
 func (p *Prober) Rank(ctx context.Context, urls []string, concurrency int) []model.StreamProbe {
@@ -327,7 +368,7 @@ func (p *Prober) Race(ctx context.Context, cands []Candidate, n int) (RaceResult
 	ch := make(chan outcome, n)
 	for i := 0; i < n; i++ {
 		go func(idx int) {
-			ch <- outcome{idx: idx, probe: p.probe(raceCtx, cands[idx].URL)}
+			ch <- outcome{idx: idx, probe: p.probeCached(raceCtx, cands[idx].URL, cands[idx].SourceID)}
 		}(i)
 	}
 
@@ -357,5 +398,7 @@ func (p *Prober) Race(ctx context.Context, cands []Candidate, n int) (RaceResult
 	}
 	return RaceResult{Candidate: cands[best.idx], Probe: best.probe}, fmt.Errorf("no healthy candidate")
 }
+
+
 
 

@@ -17,7 +17,7 @@ import (
 
 // handleHealth returns the live source health table.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	list := s.store.List()
+	list := s.visibleSources(r, s.store.List())
 	out := s.scorer.SnapshotAll(list)
 	writeJSON(w, http.StatusOK, map[string]any{"sources": out, "count": len(out), "time": time.Now()})
 }
@@ -80,7 +80,7 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 	// the same title and append their matching line. This is what makes the
 	// resolver able to fall back when one site is broken.
 	if title != "" && len(candidates) < 4 {
-		alt := s.altSourceCandidates(ctx, title, episodeIdx, sourceID, 4-len(candidates))
+		alt := s.altSourceCandidates(ctx, r, title, episodeIdx, sourceID, 6-len(candidates))
 		candidates = append(candidates, alt...)
 	}
 
@@ -94,11 +94,12 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 		candidates[i].ProxiedURL = proxyURL("/api/proxy", candidates[i].URL, candidates[i].Source, "")
 	}
 
-	// Race the top candidates by source health.
+	// Race the top candidates by source health. Probing uses the source's own
+	// headers, so a line that needs Referer/Cookie is judged fairly.
 	sort.SliceStable(candidates, func(i, j int) bool {
 		return s.scorer.Score(candidates[i].Source) > s.scorer.Score(candidates[j].Source)
 	})
-	raceN := 3
+	raceN := 5
 	if len(candidates) < raceN {
 		raceN = len(candidates)
 	}
@@ -112,11 +113,11 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 
 	result, raceErr := s.prober.Race(ctx, raceCands, raceN)
 	for i := range candidates {
-		score := s.scorer.Score(candidates[i].Source)
-		candidates[i].Score = score
-		candidates[i].Healthy = true
+		candidates[i].Score = s.scorer.Score(candidates[i].Source)
+		candidates[i].Healthy = false
 	}
-	_ = result
+
+	playable := false
 	if raceErr == nil && result.Index >= 0 && result.Index < len(candidates) {
 		i := result.Index
 		candidates[i].TTFBMS = result.Probe.TTFBMS
@@ -126,9 +127,21 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 		candidates[i].AdBlocks = result.Probe.AdBlocks
 		candidates[i].AdSeconds = result.Probe.AdSeconds
 		candidates[i].Healthy = true
+		candidates[i].Error = ""
+		playable = true
 		win := candidates[i]
 		rest := append(append([]model.PlayCandidate{}, candidates[:i]...), candidates[i+1:]...)
 		candidates = append([]model.PlayCandidate{win}, rest...)
+	} else {
+		// Be honest: nothing responded with playable media.
+		failure := "线路不可播"
+		if raceErr != nil {
+			failure = raceErr.Error()
+		}
+		for i := 0; i < raceN && i < len(candidates); i++ {
+			candidates[i].Healthy = false
+			candidates[i].Error = failure
+		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -136,6 +149,7 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request) {
 		"detail":     map[string]any{"name": detail.Name, "pic": detail.Pic, "episodes": detail.Episodes, "playlists": detail.Playlists},
 		"candidates": candidates,
 		"best":       candidates[0].ProxiedURL,
+		"playable":   playable,
 		"raceError":  errString(raceErr),
 	})
 }
@@ -184,14 +198,14 @@ func (s *Server) candidatesFor(src model.Source, detail *model.VideoDetail, ep i
 	return out
 }
 
-func (s *Server) altSourceCandidates(ctx context.Context, title string, ep int, excludeID string, limit int) []model.PlayCandidate {
+func (s *Server) altSourceCandidates(ctx context.Context, r *http.Request, title string, ep int, excludeID string, limit int) []model.PlayCandidate {
 	if limit <= 0 {
 		return nil
 	}
 	sources := s.scorer.Rank(s.store.Enabled())
 	var out []model.PlayCandidate
 	for _, src := range sources {
-		if src.ID == excludeID || len(out) >= limit*2 {
+		if src.ID == excludeID || len(out) >= limit*2 || !s.canUseSource(r, src) {
 			continue
 		}
 		if !s.scorer.Allow(src.ID) {
@@ -255,6 +269,7 @@ func proxyURL(path, target, srcID, referer string) string {
 }
 
 var _ = json.Marshal
+
 
 
 

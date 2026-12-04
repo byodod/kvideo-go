@@ -69,3 +69,28 @@ func (s *Server) filterSearchSources(r *http.Request, ids []string) []model.Sour
 }
 
 var _ = context.Background
+
+// filterByScope narrows a source list to a search scope: "normal" excludes
+// premium sources, "premium" keeps only them, anything else keeps everything.
+func filterByScope(list []model.Source, scope string) []model.Source {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "premium":
+		out := make([]model.Source, 0, len(list))
+		for _, src := range list {
+			if isPremiumSource(src) {
+				out = append(out, src)
+			}
+		}
+		return out
+	case "normal", "":
+		out := make([]model.Source, 0, len(list))
+		for _, src := range list {
+			if !isPremiumSource(src) {
+				out = append(out, src)
+			}
+		}
+		return out
+	default:
+		return list
+	}
+}

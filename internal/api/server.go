@@ -47,6 +47,14 @@ func New(cfg *config.Config, store *source.Store, client *source.Client, scorer 
 	if log == nil {
 		log = slog.Default()
 	}
+	headerResolver := func(srcID string) map[string]string {
+		if src, ok := store.Get(srcID); ok && len(src.Headers) > 0 {
+			return src.Headers
+		}
+		return nil
+	}
+	proxy.SetSourceHeaders(headerResolver)
+	prober.SetSourceHeaders(headerResolver)
 	return &Server{
 		cfg: cfg, store: store, client: client, scorer: scorer, auth: am,
 		proxy: proxy, prober: prober, web: renderer, log: log,
@@ -262,3 +270,4 @@ self.addEventListener('activate', (event) => {
 });
 `))
 }
+

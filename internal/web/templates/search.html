@@ -2,11 +2,18 @@
 <section class="search-page">
   <div class="search-head">
     <h1>搜索 <b>「{{.Query}}」</b></h1>
+    <div class="tabs" id="scopeTabs" role="tablist" hidden>
+      <button class="tab active" data-scope="normal" role="tab">普通</button>
+      <button class="tab" data-scope="premium" role="tab">高级</button>
+      <button class="tab" data-scope="all" role="tab">全部</button>
+    </div>
     <label class="switch"><input type="checkbox" id="onlyPlayable" /> 仅看可播</label>
     <div class="search-progress" id="searchProgress">
       <span class="spinner"></span><span id="progressText">正在连接视频源…</span>
     </div>
   </div>
+
+  <div class="search-history" id="searchHistory" hidden></div>
 
   <div class="filters" id="sourceFilters" aria-label="视频源筛选"></div>
 
@@ -19,4 +26,6 @@
   </div>
 </section>
 {{end}}
+
+
 

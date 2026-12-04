@@ -37,6 +37,8 @@ type Proxy struct {
 	prefetch bool
 	skipAds  bool
 
+	srcHeaders func(srcID string) map[string]string
+
 	mu        sync.Mutex
 	relaxed   map[string]bool
 	cacheOn   bool
@@ -79,6 +81,10 @@ func NewProxy(guard *Guard, scorer *health.Scorer, cacheBytes int64, prefetch, s
 	}
 	return p
 }
+
+// SetSourceHeaders installs a resolver for per-source request headers
+// (Referer / User-Agent / Cookie...) used when fetching media.
+func (p *Proxy) SetSourceHeaders(f func(srcID string) map[string]string) { p.srcHeaders = f }
 
 // Guard exposes the SSRF guard so other handlers (IPTV, image proxy) can
 // validate user-supplied URLs with the same policy.
@@ -131,8 +137,12 @@ func (p *Proxy) HandlerFor(rewritePath string) http.HandlerFunc {
 			}
 		}
 
+	extra := map[string]string{}
+		if p.srcHeaders != nil && srcID != "" {
+			extra = p.srcHeaders(srcID)
+		}
 		start := time.Now()
-		resp, finalURL, err := p.fetch(r.Context(), target, r.Header.Get("Range"), chooseUA(ua), referer)
+		resp, finalURL, err := p.fetch(r.Context(), target, r.Header.Get("Range"), chooseUA(ua), referer, extra)
 		if err != nil {
 			p.fail(srcID, err)
 			writeJSONError(w, http.StatusBadGateway, "upstream fetch failed: "+err.Error())
@@ -225,7 +235,7 @@ func (p *Proxy) HandlerFor(rewritePath string) http.HandlerFunc {
 }
 
 // fetch performs a GET following redirects while re-validating every hop.
-func (p *Proxy) fetch(ctx context.Context, u *url.URL, rangeHeader, ua, referer string) (*http.Response, *url.URL, error) {
+func (p *Proxy) fetch(ctx context.Context, u *url.URL, rangeHeader, ua, referer string, extra map[string]string) (*http.Response, *url.URL, error) {
 	current := u
 	for hop := 0; hop < 6; hop++ {
 		reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -240,6 +250,13 @@ func (p *Proxy) fetch(ctx context.Context, u *url.URL, rangeHeader, ua, referer 
 			req.Header.Set("Referer", referer)
 		} else {
 			req.Header.Set("Referer", current.Scheme+"://"+current.Host+"/")
+		}
+		for k, v := range extra {
+			switch strings.ToLower(k) {
+			case "host", "content-length", "range", "connection", "transfer-encoding":
+				continue
+			}
+			req.Header.Set(k, v)
 		}
 		if rangeHeader != "" {
 			req.Header.Set("Range", rangeHeader)
@@ -455,6 +472,7 @@ func min(a, b int) int {
 	}
 	return b
 }
+
 
 
 

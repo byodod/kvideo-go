@@ -443,3 +443,8 @@ img { max-width: 100%; display: block; }
 .channel-btn.bad { opacity: 0.45; border-color: rgba(244, 91, 91, 0.35); }
 .channel-btn.good::after { content: '●'; margin-left: auto; color: var(--good); font-size: 10px; }
 .channel-btn.bad::after { content: '✕'; margin-left: auto; color: var(--bad); font-size: 12px; }
+
+/* search history + scope tabs */
+.search-history { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 14px; }
+.search-history .muted { font-size: 12.5px; }
+#scopeTabs { margin-left: 4px; }

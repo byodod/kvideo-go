@@ -89,7 +89,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
-	sources := s.store.List()
+	sources := s.visibleSources(r, s.store.List())
 	pub := make([]map[string]any, 0, len(sources))
 	for _, src := range sources {
 		if !src.IsEnabled() {
@@ -112,3 +112,4 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) sourceSubscriptionURLs() []string { return nil }
+

@@ -1,0 +1,37 @@
+{{define "page"}}
+<section class="premium-page">
+  <div class="section-head">
+    <h1>高级专区</h1>
+  </div>
+
+  {{if not .PremiumAllowed}}
+    <div class="panel">
+      <p class="muted">高级内容与高级视频源需要高级访问密码。</p>
+      <p><a class="chip chip-login" href="/login?kind=premium&next=%2Fpremium">使用高级密码登录</a></p>
+      <p class="muted">如果你只有普通访问密码，仍然可以使用普通源聚合搜索与播放。</p>
+    </div>
+  {{else}}
+    <div class="panel">
+      <div class="panel-head">
+        <h2>已解锁的高级源</h2>
+        <span class="muted">{{len .PremiumSources}} 个</span>
+      </div>
+      {{if .PremiumSources}}
+        <div class="tags">
+          {{range .PremiumSources}}<span class="badge good">{{.}}</span>{{end}}
+        </div>
+      {{else}}
+        <p class="muted">还没有配置组为 <code>premium</code> 的视频源。在设置页添加源时把「分组」设为 premium 即可。</p>
+      {{end}}
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>搜索高级内容</h2></div>
+      <form class="hero-search" action="/search" method="get" role="search">
+        <input type="search" name="q" placeholder="输入关键词，聚合会包含高级源…" autocomplete="off" />
+        <button type="submit">搜索</button>
+      </form>
+    </div>
+  {{end}}
+</section>
+{{end}}

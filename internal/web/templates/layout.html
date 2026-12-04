@@ -27,6 +27,7 @@
       <a href="/" class="nav-item {{if eq .Page "home"}}active{{end}}"><span class="ico-home"></span><em>首页</em></a>
       <a href="/iptv" class="nav-item {{if eq .Page "iptv"}}active{{end}}"><span class="ico-tv"></span><em>直播</em></a>
       <a href="/library" class="nav-item {{if eq .Page "library"}}active{{end}}"><span class="ico-heart"></span><em>片单</em></a>
+      {{if .HasPremium}}<a href="/premium" class="nav-item {{if eq .Page "premium"}}active{{end}}"><span class="ico-star"></span><em>高级</em></a>{{end}}
       <a href="/health" class="nav-item {{if eq .Page "health"}}active{{end}}"><span class="ico-pulse"></span><em>源健康</em></a>
       {{if .IsAdmin}}<a href="/settings" class="nav-item {{if eq .Page "settings"}}active{{end}}"><span class="ico-cog"></span><em>设置</em></a>{{end}}
     </nav>
@@ -55,4 +56,5 @@
   <script src="/static/app.js" defer></script>
 </body>
 </html>{{end}}
+
 

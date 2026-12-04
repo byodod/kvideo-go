@@ -17,7 +17,7 @@ import (
 //go:embed templates/*.html static/*
 var content embed.FS
 
-var pageNames = []string{"home", "search", "detail", "player", "iptv", "settings", "login", "health", "library"}
+var pageNames = []string{"home", "search", "detail", "player", "iptv", "settings", "login", "health", "library", "premium"}
 
 // Renderer holds one template set per page (layout + page body).
 type Renderer struct {
@@ -83,6 +83,7 @@ func HasStatic(name string) bool {
 	_, err := fs.Stat(content, "static/"+name)
 	return err == nil
 }
+
 
 
 

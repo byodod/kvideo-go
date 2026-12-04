@@ -101,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /play", s.handlePlayPage)
 	mux.HandleFunc("GET /iptv", s.handleIPTVPage)
 	mux.HandleFunc("GET /library", s.handleLibraryPage)
+	mux.HandleFunc("GET /premium", s.handlePremiumPage)
 	mux.HandleFunc("GET /settings", s.handleSettingsPage)
 	mux.HandleFunc("GET /login", s.handleLoginPage)
 	mux.HandleFunc("GET /health", s.handleHealthPage)
@@ -231,3 +232,4 @@ func cacheStatic(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+

@@ -68,6 +68,15 @@
     store.write(FAV_KEY, list.slice(0, 200));
     return true;
   };
+  const MISMATCH_KEY = 'kvideo:mismatch';
+  const mismatchList = () => store.read(MISMATCH_KEY, []).filter((x) => Date.now() - (x.ts || 0) < 30 * 864e5);
+  const isMismatch = (id, source) => mismatchList().some((x) => String(x.id) === String(id) && x.source === source);
+  const addMismatch = (id, source) => {
+    const list = mismatchList().filter((x) => !(String(x.id) === String(id) && x.source === source));
+    list.push({ id, source, ts: Date.now() });
+    store.write(MISMATCH_KEY, list.slice(0, 300));
+  };
+
   const recordHistory = (item) => {
     const list = store.read(HIST_KEY, []).filter((x) => !(String(x.id) === String(item.id) && x.source === item.source));
     list.unshift({ ...item, watchedAt: Date.now() });
@@ -175,9 +184,22 @@
     let activeSource = 'all';
     let total = 0;
 
+    let onlyPlayable = localStorage.getItem('kvideo:onlyplayable') === '1';
+    const onlyBox = $('#onlyPlayable');
+    if (onlyBox) {
+      onlyBox.checked = onlyPlayable;
+      onlyBox.addEventListener('change', () => {
+        onlyPlayable = onlyBox.checked;
+        localStorage.setItem('kvideo:onlyplayable', onlyPlayable ? '1' : '0');
+        applyFilter();
+      });
+    }
+
     const applyFilter = () => {
       $$('.poster-card', results).forEach((el) => {
-        el.style.display = activeSource === 'all' || el.dataset.source === activeSource ? '' : 'none';
+        const bySource = activeSource === 'all' || el.dataset.source === activeSource;
+        const healthy = !onlyPlayable || Number(el.dataset.health || 0) >= 60;
+        el.style.display = bySource && healthy ? '' : 'none';
       });
     };
 
@@ -227,6 +249,7 @@
         });
         const card = wrapper.firstElementChild;
         card.dataset.source = v.source;
+        card.dataset.health = String(info.score || 0);
         frag.appendChild(card);
       }
       results.appendChild(frag);
@@ -619,7 +642,9 @@
     try {
       const q = new URLSearchParams({ id, source, episode: String(episode), title });
       const data = await api(`/api/play/resolve?${q}`);
-      state.candidates = data.candidates || [];
+      const allCandidates = data.candidates || [];
+      const filteredCandidates = allCandidates.filter((c) => !isMismatch(id, c.source));
+      state.candidates = filteredCandidates.length ? filteredCandidates : allCandidates;
       if (!state.candidates.length) {
         setOverlay('没有找到可播放的线路');
         return;
@@ -647,6 +672,15 @@
         if (!btn) return;
         const ep = btn.dataset.ep;
         location.href = `/play?id=${encodeURIComponent(id)}&source=${encodeURIComponent(source)}&episode=${ep}&title=${encodeURIComponent((data.detail?.name || '') + ' · ' + eps[Number(ep)].name)}`;
+      });
+
+      $('#reportWrongBtn')?.addEventListener('click', () => {
+        const cur = state.candidates[state.current];
+        if (!cur) return;
+        addMismatch(id, cur.source);
+        toast('已记录「播错了」，后续优先避开该源');
+        const next = state.candidates.findIndex((x) => x.source !== cur.source);
+        if (next >= 0) play(next);
       });
 
       $('#switchSourceBtn').addEventListener('click', () => {
@@ -1026,6 +1060,8 @@
     }
   });
 })();
+
+
 
 
 

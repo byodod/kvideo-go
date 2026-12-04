@@ -1,6 +1,6 @@
-// Package health tracks per-source reliability: sliding success window, EWMA
-// latency, stream success rate and a circuit breaker. It powers dynamic
-// ordering of sources and automatic failover.
+// Package health tracks per-source reliability: a time-decayed success rate
+// (30-day half-life), EWMA latency, stream success rate and a circuit breaker.
+// It powers dynamic ordering of sources and automatic failover.
 package health
 
 import (
@@ -32,18 +32,28 @@ type Outcome struct {
 }
 
 const (
-	windowSize       = 24
 	failStreakToOpen = 3
 	baseBackoff      = 30 * time.Second
 	maxBackoff       = 5 * time.Minute
+
+	// Observations decay with a 30-day half-life, so a source that was healthy
+	// a month ago does not outrank one that is healthy today. This mirrors the
+	// "recent playback quality matters most" ranking used by TV-box clients.
+	halfLife = 30 * 24 * time.Hour
+
+	// Minimum total weight before the decayed success rate is trusted.
+	minWeight = 0.05
 )
 
 type entry struct {
-	window   []float64 // 1 = ok, 0 = fail (ring buffer)
-	idx      int
-	filled   int
-	ewmaMS   float64
-	hasEWMA  bool
+	okWeight    float64
+	totalWeight float64
+	decayedAt   time.Time
+	events      int
+
+	// EWMA of latency in milliseconds (successful requests only).
+	ewmaMS  float64
+	hasEWMA bool
 
 	failStreak    int
 	successStreak int
@@ -74,10 +84,26 @@ func NewScorer() *Scorer {
 func (s *Scorer) entryLocked(id string) *entry {
 	e, ok := s.stats[id]
 	if !ok {
-		e = &entry{window: make([]float64, windowSize), backoff: baseBackoff}
+		e = &entry{backoff: baseBackoff, decayedAt: time.Now()}
 		s.stats[id] = e
 	}
 	return e
+}
+
+// decayLocked applies exponential decay to the accumulated weights.
+func decayLocked(e *entry, now time.Time) {
+	if e.decayedAt.IsZero() {
+		e.decayedAt = now
+		return
+	}
+	dt := now.Sub(e.decayedAt)
+	if dt <= 0 {
+		return
+	}
+	factor := math.Exp(-dt.Hours() / halfLife.Hours() * math.Ln2)
+	e.okWeight *= factor
+	e.totalWeight *= factor
+	e.decayedAt = now
 }
 
 // Record stores one observation and updates the breaker.
@@ -88,15 +114,13 @@ func (s *Scorer) Record(o Outcome) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.entryLocked(o.SourceID)
+	now := time.Now()
+	decayLocked(e, now)
 
-	v := 0.0
+	e.events++
+	e.totalWeight += 1
 	if o.OK {
-		v = 1
-	}
-	e.window[e.idx] = v
-	e.idx = (e.idx + 1) % windowSize
-	if e.filled < windowSize {
-		e.filled++
+		e.okWeight += 1
 	}
 
 	if o.OK {
@@ -121,8 +145,8 @@ func (s *Scorer) Record(o Outcome) {
 	if o.Err != "" {
 		e.lastErr = truncate(o.Err, 200)
 	}
-	if e.failStreak >= failStreakToOpen && time.Now().After(e.openUntil) {
-		e.openUntil = time.Now().Add(e.backoff)
+	if e.failStreak >= failStreakToOpen && now.After(e.openUntil) {
+		e.openUntil = now.Add(e.backoff)
 		if e.backoff < maxBackoff {
 			e.backoff *= 2
 			if e.backoff > maxBackoff {
@@ -183,17 +207,23 @@ func (s *Scorer) Score(sourceID string) float64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.entryLocked(sourceID)
-	return scoreLocked(e)
+	return scoreLocked(e, time.Now())
 }
 
-func scoreLocked(e *entry) float64 {
-	avail := 0.7
-	if e.filled > 0 {
-		sum := 0.0
-		for i := 0; i < e.filled; i++ {
-			sum += e.window[i]
-		}
-		avail = sum / float64(e.filled)
+// successRateLocked returns the decayed success rate and whether there is
+// enough evidence to trust it.
+func successRateLocked(e *entry, now time.Time) (float64, bool) {
+	decayLocked(e, now)
+	if e.totalWeight < minWeight {
+		return 0, false
+	}
+	return clamp01(e.okWeight / e.totalWeight), true
+}
+
+func scoreLocked(e *entry, now time.Time) float64 {
+	avail, ok := successRateLocked(e, now)
+	if !ok {
+		avail = 0.7
 	}
 
 	lat := 0.8
@@ -207,7 +237,7 @@ func scoreLocked(e *entry) float64 {
 	}
 
 	score := 100 * (0.5*avail + 0.3*lat + 0.2*stream)
-	if !e.openUntil.IsZero() && time.Now().Before(e.openUntil) {
+	if !e.openUntil.IsZero() && now.Before(e.openUntil) {
 		score = math.Min(score, 5)
 	}
 	return math.Round(score*10) / 10
@@ -218,15 +248,9 @@ func (s *Scorer) Snapshot(src model.Source) model.Health {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.entryLocked(src.ID)
+	now := time.Now()
 
-	success := 0.0
-	if e.filled > 0 {
-		sum := 0.0
-		for i := 0; i < e.filled; i++ {
-			sum += e.window[i]
-		}
-		success = sum / float64(e.filled)
-	}
+	success, _ := successRateLocked(e, now)
 	streamRate := 0.0
 	if e.streamAttempts > 0 {
 		streamRate = float64(e.streamOK) / float64(e.streamAttempts)
@@ -234,20 +258,20 @@ func (s *Scorer) Snapshot(src model.Source) model.Health {
 
 	state := "closed"
 	if !e.openUntil.IsZero() {
-		if time.Now().Before(e.openUntil) {
+		if now.Before(e.openUntil) {
 			state = "open"
 		} else {
 			state = "half-open"
 		}
 	}
 
-	h := model.Health{
+	return model.Health{
 		SourceID:     src.ID,
 		Name:         src.Name,
-		Score:        scoreLocked(e),
+		Score:        scoreLocked(e, now),
 		State:        state,
 		LatencyMS:    int(e.ewmaMS),
-		Samples:      e.filled,
+		Samples:      int(math.Round(e.totalWeight)),
 		SuccessRate:  math.Round(success*100) / 100,
 		FailStreak:   e.failStreak,
 		LastError:    e.lastErr,
@@ -257,7 +281,6 @@ func (s *Scorer) Snapshot(src model.Source) model.Health {
 		StreamProbes: e.streamAttempts,
 		StreamOKRate: math.Round(streamRate*100) / 100,
 	}
-	return h
 }
 
 // SnapshotAll returns health for every source, sorted by score desc.
@@ -294,6 +317,16 @@ func (s *Scorer) Rank(sources []model.Source) []model.Source {
 		out[i] = p.src
 	}
 	return out
+}
+
+func clamp01(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }
 
 func truncate(s string, n int) string {

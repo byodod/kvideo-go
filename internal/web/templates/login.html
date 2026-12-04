@@ -4,6 +4,12 @@
     <span class="login-lock" aria-hidden="true">🔒</span>
     <h1>访问受限</h1>
     <p>请输入访问密码以继续</p>
+    {{if .HasPremium}}
+    <div class="tabs login-tabs" id="loginTabs" role="tablist">
+      <button class="tab active" data-kind="" role="tab">普通访问</button>
+      <button class="tab" data-kind="premium" role="tab">高级访问</button>
+    </div>
+    {{end}}
     <form id="loginForm" autocomplete="off">
       <input type="password" id="loginPassword" placeholder="输入密码…" required autofocus />
       <button type="submit" id="loginSubmit">登录</button>

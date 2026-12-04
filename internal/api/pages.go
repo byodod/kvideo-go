@@ -20,6 +20,9 @@ type pageData struct {
 	Authed   bool
 	IsAdmin  bool
 	HasGate  bool
+	HasPremium bool
+	PremiumAllowed bool
+	PremiumSources []string
 	Session  *auth.Session
 	Extra    map[string]string
 }
@@ -34,7 +37,8 @@ func (s *Server) page(r *http.Request, name, title string) pageData {
 		Page:     name,
 		Authed:   sess != nil,
 		IsAdmin:  s.isAdmin(r),
-		HasGate:  s.auth.HasAdminGate(),
+	HasGate:  s.auth.HasAdminGate(),
+		HasPremium: s.auth.HasPremiumGate(),
 		Session:  sess,
 		Extra:    map[string]string{},
 	}
@@ -154,4 +158,16 @@ func (s *Server) handleLibraryPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "library", s.page(r, "library", "我的片单 · "+s.cfg.SiteName))
+}
+
+func (s *Server) handlePremiumPage(w http.ResponseWriter, r *http.Request) {
+	if !s.gate(w, r) {
+		return
+	}
+	data := s.page(r, "premium", "高级专区 · "+s.cfg.SiteName)
+	data.PremiumAllowed = s.premiumAllowed(r)
+	for _, src := range s.premiumSources() {
+		data.PremiumSources = append(data.PremiumSources, src.Name)
+	}
+	s.render(w, "premium", data)
 }

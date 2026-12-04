@@ -8,6 +8,8 @@ data/
 logs-*.txt
 *.log
 *.out
+body-*.json
+m3u*.out
 body.txt
 headers.txt
 .env
@@ -25,3 +27,4 @@ shots/*.png
 Thumbs.db
 .idea/
 .vscode/
+

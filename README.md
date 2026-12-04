@@ -164,7 +164,7 @@ deploy/              systemd、nginx、部署脚本
 
 ### 9.1 Docker 一键部署
 
-镜像由 GitHub Actions 自动构建并推送到 GHCR（见 `.github/workflows/docker-publish.yml`），服务器上一条命令即可：
+镜像由 GitHub Actions 自动构建并推送到 GHCR（见 `.github/workflows/docker-publish.yml`）。\n\n> 首次使用：GHCR 包默认私有，去 GitHub 仓库 → Packages → `kvideo-go` → Package settings → Change visibility 设为 Public 即可匿名拉取；不想公开就先 `echo <你的 PAT> | docker login ghcr.io -u <用户名> --password-stdin`。\n\n服务器上一条命令即可启动：
 
 ```bash
 docker run -d --name kvideo-go --restart unless-stopped \
@@ -227,4 +227,5 @@ go test ./...
 ```
 
 覆盖：MacCMS JSON/XML 解析（含字段类型不一致的真实站点样本）、HLS 清单解析与重写、广告识别、SSRF 黑白名单、会话与权限、限流、健康衰减与熔断、流探测、端到端流程（登录 → SSE 搜索 → 详情 → 择优 → 分片代理与缓存 → 卡顿回报）。
+
 

@@ -50,7 +50,7 @@ PORT=3932 ADMIN_PASSWORD=change-me COOKIE_SECURE=false PROXY_ALLOW_PRIVATE=true 
   DATA_DIR=./data go run ./cmd/kvideo
 ```
 
-打开 `http://127.0.0.1:3932`，用 `change-me` 登录。
+打开 `http://127.0.0.1:3932`，用你设置的 `ADMIN_PASSWORD` 登录。
 
 生成真实测试流（可选）：
 
@@ -162,6 +162,45 @@ deploy/              systemd、nginx、部署脚本
 
 ## 9. 部署
 
+### 9.1 Docker 一键部署
+
+镜像由 GitHub Actions 自动构建并推送到 GHCR（见 `.github/workflows/docker-publish.yml`），服务器上一条命令即可：
+
+```bash
+docker run -d --name kvideo-go --restart unless-stopped \
+  -p 3002:3000 \
+  -e ADMIN_PASSWORD='换成你自己的密码' \
+  -e PROXY_ALLOW_PRIVATE=false \
+  -v kvideo-data:/data \
+  ghcr.io/byodod/kvideo-go:latest
+```
+
+常用变体：
+
+```bash
+# 带 IPTV 直播源与弹幕后端
+docker run -d --name kvideo-go --restart unless-stopped \
+  -p 3002:3000 \
+  -e ADMIN_PASSWORD='换成你自己的密码' \
+  -e IPTV_SOURCES='https://example.com/live.m3u' \
+  -e KVIDEO_DANMAKU_UPSTREAM='http://127.0.0.1:9321/<token>' \
+  -v kvideo-data:/data \
+  ghcr.io/byodod/kvideo-go:latest
+
+# 查看日志 / 停止 / 升级
+docker logs -f kvideo-go
+docker rm -f kvideo-go
+docker pull ghcr.io/byodod/kvideo-go:latest && docker rm -f kvideo-go && <上面的 run 命令>
+```
+
+不想用 GHCR 镜像时，可在仓库内本地构建：
+
+```bash
+docker compose up -d --build     # 读取 .env，映射 127.0.0.1:3002
+```
+
+### 9.2 二进制 + systemd
+
 ```bash
 export KVIDEO_HOST=root@your-server
 export KVIDEO_SSH_PORT=22
@@ -169,15 +208,23 @@ export KVIDEO_KEY="$HOME/.ssh/id_ed25519"
 ./deploy/deploy.sh          # 编译 linux 单文件 → 上传 → systemd 启动（端口 3002）
 ```
 
-nginx 反代示例见 [deploy/nginx-kvideo-go.conf](deploy/nginx-kvideo-go.conf)；Docker 方式：`docker compose up -d --build`。
+nginx 反代示例见 [deploy/nginx-kvideo-go.conf](deploy/nginx-kvideo-go.conf)。
 
 ---
 
-## 10. 测试
+## 10. 参考与致谢
+
+- [KuekHaoYang/KVideo](https://github.com/KuekHaoYang/KVideo)（MIT）：项目原型与 MacCMS 协议约定，HLS 广告检测启发式参考自该项目。
+- [10000ge10000/Summer-Tv](https://github.com/10000ge10000/Summer-Tv)（AGPL-3.0）：借鉴了「本机播放质量排序」「仅看可播」筛选、「播错了」错配排除的产品思路；**未复制任何代码**，相关能力均按本项目的 Go / 原生 JS 架构独立实现。
+
+---
+
+## 11. 测试
 
 ```bash
 go vet ./...
 go test ./...
 ```
 
-覆盖：MacCMS JSON/XML 解析、HLS 清单解析与重写、广告识别、SSRF 黑白名单、会话与权限、限流、健康衰减与熔断、流探测、端到端流程（登录 → SSE 搜索 → 详情 → 择优 → 分片代理与缓存 → 卡顿回报）。
+覆盖：MacCMS JSON/XML 解析（含字段类型不一致的真实站点样本）、HLS 清单解析与重写、广告识别、SSRF 黑白名单、会话与权限、限流、健康衰减与熔断、流探测、端到端流程（登录 → SSE 搜索 → 详情 → 择优 → 分片代理与缓存 → 卡顿回报）。
+

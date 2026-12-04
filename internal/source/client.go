@@ -217,7 +217,7 @@ func (c *Client) Search(ctx context.Context, src model.Source, keyword string, p
 		if err := json.Unmarshal(body, &jsonResp); err != nil {
 			return nil, fmt.Errorf("decode search json: %w", err)
 		}
-		if jsonResp.Code != 1 && jsonResp.Code != 0 {
+		if int(jsonResp.Code) != 1 && int(jsonResp.Code) != 0 {
 			msg := jsonResp.Msg
 			if msg == "" {
 				msg = "invalid API response"
@@ -232,7 +232,7 @@ func (c *Client) Search(ctx context.Context, src model.Source, keyword string, p
 		items[i].Source = src.ID
 		items[i].SourceDisplayName = src.Name
 	}
-	pageCount := decoded.PageCount
+	pageCount := int(decoded.PageCount)
 	if pageCount < 1 {
 		pageCount = 1
 	}
@@ -275,7 +275,7 @@ func (c *Client) Detail(ctx context.Context, src model.Source, id string) (*mode
 	if err := json.Unmarshal(body, &decoded); err != nil {
 		return nil, fmt.Errorf("decode detail json: %w", err)
 	}
-	if decoded.Code != 1 && decoded.Code != 0 {
+	if int(decoded.Code) != 1 && int(decoded.Code) != 0 {
 		return nil, errors.New(decoded.Msg)
 	}
 	if len(decoded.List) == 0 {
@@ -399,5 +399,6 @@ func cleanMediaURL(raw string) string {
 	}
 	return raw
 }
+
 
 

@@ -105,10 +105,10 @@ func parseSearchXML(body []byte) (*model.SearchResponse, error) {
 		pageCount = 1
 	}
 	return &model.SearchResponse{
-		Code:      1,
+		Code:      model.FlexInt(1),
 		List:      items,
-		PageCount: pageCount,
-		Page:      parseIntSafe(doc.List.Page),
+		PageCount: model.FlexInt(pageCount),
+		Page:      model.FlexInt(parseIntSafe(doc.List.Page)),
 	}, nil
 }
 
@@ -159,5 +159,7 @@ func parseDetailXML(body []byte) (*model.VideoDetail, error) {
 		Playlists:  playlists,
 	}, nil
 }
+
+
 
 

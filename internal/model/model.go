@@ -7,8 +7,37 @@ package model
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
+	"strings"
 	"time"
 )
+
+// FlexInt tolerates upstream APIs that emit numbers as strings (page="1").
+type FlexInt int
+
+// UnmarshalJSON accepts numbers, numeric strings and null.
+func (f *FlexInt) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+		*f = 0
+		return nil
+	}
+	if b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		n, _ := strconv.Atoi(strings.TrimSpace(s))
+		*f = FlexInt(n)
+		return nil
+	}
+	var n float64
+	if err := json.Unmarshal(b, &n); err != nil {
+		return err
+	}
+	*f = FlexInt(int(n))
+	return nil
+}
 
 // FlexString tolerates upstream APIs that emit numeric or string IDs.
 type FlexString string
@@ -141,19 +170,21 @@ type Playlist struct {
 // Upstream response envelopes.
 
 // SearchResponse is the MacCMS search envelope.
+// Field types vary between sites (page may be "1" or 1), so the numeric
+// fields use FlexInt and the list items decode themselves tolerantly.
 type SearchResponse struct {
-	Code      int         `json:"code"`
+	Code      FlexInt     `json:"code"`
 	Msg       string      `json:"msg"`
-	Page      int         `json:"page"`
-	PageCount int         `json:"pagecount"`
-	Limit     string      `json:"limit"`
-	Total     int         `json:"total"`
+	Page      FlexInt     `json:"page"`
+	PageCount FlexInt     `json:"pagecount"`
+	Limit     FlexString  `json:"limit"`
+	Total     FlexInt     `json:"total"`
 	List      []VideoItem `json:"list"`
 }
 
 // DetailResponse is the MacCMS detail envelope.
 type DetailResponse struct {
-	Code int              `json:"code"`
+	Code FlexInt          `json:"code"`
 	Msg  string           `json:"msg"`
 	List []DetailListItem `json:"list"`
 }
@@ -173,6 +204,74 @@ type DetailListItem struct {
 	Lang      string `json:"vod_lang"`
 	PlayFrom  string `json:"vod_play_from"`
 	PlayURL   string `json:"vod_play_url"`
+}
+
+// UnmarshalJSON accepts numeric/string/array values for any detail field.
+func (d *DetailListItem) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	str := func(key string) string { return ScalarToString(raw[key]) }
+	d.ID = FlexString(str("vod_id"))
+	d.Name = str("vod_name")
+	d.Pic = str("vod_pic")
+	d.Remarks = str("vod_remarks")
+	d.Year = str("vod_year")
+	d.Area = str("vod_area")
+	d.Actor = str("vod_actor")
+	d.Director = str("vod_director")
+	d.Content = str("vod_content")
+	d.TypeName = str("type_name")
+	d.Lang = str("vod_lang")
+	d.PlayFrom = str("vod_play_from")
+	d.PlayURL = str("vod_play_url")
+	return nil
+}
+
+// UnmarshalJSON accepts numbers where strings are expected and vice versa, as
+// real-world MacCMS deployments are inconsistent about scalar types.
+func (v *VideoItem) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	str := func(key string) string { return ScalarToString(raw[key]) }
+	v.ID = FlexString(str("vod_id"))
+	v.Name = str("vod_name")
+	v.Pic = str("vod_pic")
+	v.TypeName = str("type_name")
+	v.Remarks = str("vod_remarks")
+	v.Year = str("vod_year")
+	v.Area = str("vod_area")
+	v.Actor = str("vod_actor")
+	v.Director = str("vod_director")
+	v.Content = str("vod_content")
+	v.Lang = str("vod_lang")
+	v.Source = str("source")
+	v.SourceDisplayName = str("sourceDisplayName")
+	return nil
+}
+
+// ScalarToString converts a JSON scalar (string/number/bool/null/array) into a
+// display string. Arrays are kept as their raw JSON text.
+func ScalarToString(raw json.RawMessage) string {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || bytes.Equal(t, []byte("null")) {
+		return ""
+	}
+	switch t[0] {
+	case '"':
+		var s string
+		if err := json.Unmarshal(t, &s); err == nil {
+			return s
+		}
+		return string(t)
+	case '{', '[':
+		return string(t)
+	default:
+		return string(t)
+	}
 }
 
 // Health is the exposed source health snapshot.
@@ -230,6 +329,7 @@ type StreamProbe struct {
 	Error      string    `json:"error,omitempty"`
 	CheckedAt  time.Time `json:"checkedAt"`
 }
+
 
 
 

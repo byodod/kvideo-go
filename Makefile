@@ -8,7 +8,7 @@ build:
 
 run: build
 	DATA_DIR=./data PROXY_ALLOW_PRIVATE=true COOKIE_SECURE=false PORT=3932 \
-	ADMIN_PASSWORD=change-me go run ./cmd/kvideo
+	ADMIN_PASSWORD=${ADMIN_PASSWORD:-change-me} go run ./cmd/kvideo
 
 test:
 	go test ./...
@@ -24,3 +24,4 @@ docker:
 
 clean:
 	rm -rf bin dist testmedia/*.ts
+

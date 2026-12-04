@@ -28,6 +28,18 @@
 
   <div class="panel">
     <div class="panel-head">
+      <h2>从旧版导入</h2>
+    </div>
+    <p class="muted">旧版把视频源、收藏、历史保存在浏览器本地（localStorage）。只要还是用同一台设备、同一个域名打开，这里就能直接扫描并迁移，不需要重新手填。</p>
+    <div class="import-actions">
+      <button class="ghost" id="legacyScan" type="button">扫描旧版数据</button>
+      <button id="legacyImport" type="button">一键导入</button>
+      <span class="muted" id="legacyResult"></span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
       <h2>订阅 / 批量导入</h2>
       <a class="ghost small" href="/api/sources/export">导出当前源</a>
     </div>

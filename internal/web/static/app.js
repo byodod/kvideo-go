@@ -925,6 +925,103 @@
       doImport({ json: raw });
     });
 
+    /* Legacy (old Next.js app) data lives in this browser under the same
+       origin, so it can be migrated without asking the user for anything. */
+    const legacy = { sources: [], favs: [], history: [] };
+
+    const scanLegacy = () => {
+      const sources = [];
+      const seen = new Set();
+      const addSources = (obj) => {
+        if (!obj || typeof obj !== 'object') return;
+        for (const field of ['sources', 'premiumSources']) {
+          const arr = obj[field];
+          if (!Array.isArray(arr)) continue;
+          for (const s of arr) {
+            if (!s || !s.baseUrl) continue;
+            const key = String(s.baseUrl).replace(/\/+$/, '').toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            sources.push({
+              id: s.id, name: s.name || s.baseUrl, baseUrl: s.baseUrl,
+              searchPath: s.searchPath, detailPath: s.detailPath,
+              headers: s.headers, priority: s.priority, group: s.group,
+            });
+          }
+        }
+      };
+
+      try { addSources(JSON.parse(localStorage.getItem('kvideo-settings') || 'null')); } catch (e) { /* ignore */ }
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith('kvideo-user-sources-')) continue;
+        try { addSources(JSON.parse(localStorage.getItem(key))); } catch (e) { /* ignore */ }
+      }
+      legacy.sources = sources;
+
+      const unwrap = (raw) => {
+        if (!raw) return null;
+        try {
+          const parsed = JSON.parse(raw);
+          return parsed && parsed.state ? parsed.state : parsed;
+        } catch (e) {
+          return null;
+        }
+      };
+      const favState = unwrap(localStorage.getItem('kvideo-favorites-store'));
+      const histState = unwrap(localStorage.getItem('kvideo-history-store'));
+      legacy.favs = ((favState && favState.favorites) || []).map((f) => ({
+        id: f.videoId, source: f.source, title: f.title,
+        poster: f.poster || '', remarks: f.remarks || '', addedAt: f.addedAt || Date.now(),
+      })).filter((f) => f.id != null && f.source);
+      legacy.history = ((histState && (histState.items || histState.history)) || []).map((h) => ({
+        id: h.videoId, source: h.source, title: h.title,
+        poster: h.poster || '', remarks: '', watchedAt: h.timestamp || Date.now(),
+      })).filter((h) => h.id != null && h.source);
+      return legacy;
+    };
+
+    $('#legacyScan')?.addEventListener('click', () => {
+      const r = scanLegacy();
+      $('#legacyResult').textContent =
+        `检测到：视频源 ${r.sources.length} 个 / 收藏 ${r.favs.length} 条 / 历史 ${r.history.length} 条`;
+    });
+
+    $('#legacyImport')?.addEventListener('click', async () => {
+      const out = $('#legacyResult');
+      const r = scanLegacy();
+      if (!r.sources.length && !r.favs.length && !r.history.length) {
+        out.textContent = '没有检测到旧版数据（可能不是同一浏览器或已清理）';
+        return;
+      }
+      out.textContent = '导入中…';
+      let sourceInfo = '源 0';
+      if (r.sources.length) {
+        try {
+          const data = await api('/api/sources/import', { method: 'POST', body: JSON.stringify({ json: JSON.stringify(r.sources) }) });
+          const res = data.result || {};
+          sourceInfo = `源 新增 ${res.imported || 0} / 更新 ${res.updated || 0}`;
+        } catch (err) {
+          sourceInfo = '源导入失败: ' + err.message;
+        }
+      }
+      if (r.favs.length) {
+        const cur = store.read(FAV_KEY, []);
+        const seen = new Set(cur.map((x) => `${x.source}:${x.id}`));
+        const merged = cur.concat(r.favs.filter((x) => !seen.has(`${x.source}:${x.id}`)));
+        store.write(FAV_KEY, merged);
+      }
+      if (r.history.length) {
+        const cur = store.read(HIST_KEY, []);
+        const seen = new Set(cur.map((x) => `${x.source}:${x.id}`));
+        const merged = cur.concat(r.history.filter((x) => !seen.has(`${x.source}:${x.id}`)));
+        store.write(HIST_KEY, merged);
+      }
+      out.textContent = `导入完成：${sourceInfo}，收藏 +${r.favs.length}，历史 +${r.history.length}`;
+      toast('旧版数据已迁移');
+      load();
+    });
+
     load();
   }
 

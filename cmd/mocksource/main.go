@@ -34,6 +34,27 @@ func main() {
 	})
 
 	// HLS master + media + segments.
+	// MacCMS XML endpoint (old-style RSS API) for format tests.
+	mux.HandleFunc("/xml/provide/vod", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		base := "http://" + r.Host
+		if ids := q.Get("ids"); ids != "" {
+			fmt.Fprintf(w, `<?xml version="1.0" encoding="utf-8"?>
+<rss version="5.1"><list page="1" pagecount="1"><video>
+<id>%s</id><name>XML测试片</name><pic></pic><type>动作</type><year>2026</year>
+<remarks>HD</remarks><des>xml 详情简介</des>
+<dl><dd flag="m3u8">第01集$%s/hls/master.m3u8?ep=1#第02集$%s/hls/master.m3u8?ep=2</dd></dl>
+</video></list></rss>`, ids, base, base)
+			return
+		}
+		fmt.Fprintf(w, `<?xml version="1.0" encoding="utf-8"?>
+<rss version="5.1"><list page="1" pagecount="1"><video>
+<id>9001</id><name>XML测试片·%s</name><pic></pic><type>动作</type>
+<remarks>HD</remarks><des>xml 搜索结果</des>
+</video></list></rss>`, q.Get("wd"))
+	})
+
 	mux.HandleFunc("/hls/master.m3u8", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 		fmt.Fprint(w, `#EXTM3U
@@ -204,6 +225,7 @@ func writeDetail(w http.ResponseWriter, r *http.Request, ids string) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
 }
+
 
 
 

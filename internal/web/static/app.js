@@ -749,14 +749,15 @@
     const load = async (url) => {
       grid.innerHTML = '<div class="empty-state"><span class="spinner big"></span><p>正在加载频道…</p></div>';
       try {
-        const text = await (await fetch('/api/iptv' + (url ? `?url=${encodeURIComponent(url)}` : ''))).text();
-        channels = parseM3U(text);
-        if (!channels.length) throw new Error('没有解析到频道');
+        const data = await api('/api/iptv/channels' + (url ? '?url=' + encodeURIComponent(url) : ''));
+        channels = data.channels || [];
+        if (!channels.length) throw new Error('没有解析到频道（支持 M3U / TXT / JSON）');
         grid.innerHTML = channels.map((c, i) => `
           <button class="channel-btn" data-idx="${i}">
             ${c.logo ? `<img class="channel-logo" loading="lazy" src="${esc(c.logo)}" alt="">` : '<span class="channel-logo"></span>'}
-            <span><b>${esc(c.name)}</b><br><small class="muted">${esc(c.group)}</small></span>
+            <span><b>${esc(c.name)}</b><br><small class="muted">${esc(c.group || '')}</small></span>
           </button>`).join('');
+        $('#iptvProbeStatus').textContent = `${data.format || ''} · ${channels.length} 个频道`;
         grid.onclick = (e) => {
           const btn = e.target.closest('.channel-btn');
           if (!btn) return;

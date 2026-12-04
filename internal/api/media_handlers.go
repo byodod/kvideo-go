@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kvideo/internal/health"
+	"kvideo/internal/iptv"
 )
 
 func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
@@ -321,3 +322,38 @@ func (s *Server) handleIPTVProbe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"results": results, "alive": alive, "total": len(results)})
 }
 
+
+// handleIPTVChannels fetches a playlist and returns normalised channels,
+// auto-detecting M3U / TXT / JSON formats.
+func (s *Server) handleIPTVChannels(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.URL.Query().Get("url"))
+	if raw == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"sources": s.cfg.IPTV})
+		return
+	}
+	if s.proxy != nil {
+		if _, err := s.proxy.Guard().Validate(raw); err != nil {
+			writeError(w, http.StatusForbidden, "playlist url blocked: "+err.Error())
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	resp, err := s.client.Do(ctx, raw, map[string]string{"Referer": originOf(raw)}, 15*time.Second)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed to fetch playlist: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed to read playlist")
+		return
+	}
+
+	channels, format := iptv.Parse(string(body))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"format": format, "count": len(channels), "channels": channels,
+	})
+}

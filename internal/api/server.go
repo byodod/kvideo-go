@@ -81,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/proxy", s.proxyLimiter.Middleware(s.handleProxy))
 	mux.HandleFunc("GET /api/iptv/stream", s.proxyLimiter.Middleware(s.handleIPTVStream))
 	mux.HandleFunc("GET /api/iptv", s.requireAuth(s.handleIPTVPlaylist))
+	mux.HandleFunc("GET /api/iptv/channels", s.requireAuth(s.handleIPTVChannels))
 	mux.HandleFunc("POST /api/iptv/probe", s.requireAuth(s.iptvProbeLimiter.Middleware(s.handleIPTVProbe)))
 	mux.HandleFunc("GET /api/danmaku", s.requireAuth(s.handleDanmaku))
 	mux.HandleFunc("GET /api/douban/recommend", s.apiLimiter.Middleware(s.handleDoubanRecommend))
@@ -235,5 +236,6 @@ func cacheStatic(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
 
 

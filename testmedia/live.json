@@ -1,0 +1,1 @@
+{"lives":[{"name":"央视","channels":[{"name":"CCTV-1 测试","urls":["http://127.0.0.1:18090/media/index.m3u8"]}]},{"name":"卫视","channels":[{"name":"湖南卫视 测试","url":"http://127.0.0.1:18090/hls/real.m3u8"}]}]}

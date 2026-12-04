@@ -205,16 +205,26 @@ func (c *Client) Search(ctx context.Context, src model.Source, keyword string, p
 	if err != nil {
 		return nil, err
 	}
-	var decoded model.SearchResponse
-	if err := json.Unmarshal(body, &decoded); err != nil {
-		return nil, fmt.Errorf("decode search json: %w", err)
-	}
-	if decoded.Code != 1 && decoded.Code != 0 {
-		msg := decoded.Msg
-		if msg == "" {
-			msg = "invalid API response"
+
+	var decoded *model.SearchResponse
+	if looksLikeXML(body) {
+		decoded, err = parseSearchXML(body)
+		if err != nil {
+			return nil, err
 		}
-		return nil, errors.New(msg)
+	} else {
+		var jsonResp model.SearchResponse
+		if err := json.Unmarshal(body, &jsonResp); err != nil {
+			return nil, fmt.Errorf("decode search json: %w", err)
+		}
+		if jsonResp.Code != 1 && jsonResp.Code != 0 {
+			msg := jsonResp.Msg
+			if msg == "" {
+				msg = "invalid API response"
+			}
+			return nil, errors.New(msg)
+		}
+		decoded = &jsonResp
 	}
 
 	items := decoded.List
@@ -252,6 +262,14 @@ func (c *Client) Detail(ctx context.Context, src model.Source, id string) (*mode
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return nil, err
+	}
+	if looksLikeXML(body) {
+		d, err := parseDetailXML(body)
+		if err != nil {
+			return nil, err
+		}
+		d.Source = src.ID
+		return d, nil
 	}
 	var decoded model.DetailResponse
 	if err := json.Unmarshal(body, &decoded); err != nil {
@@ -381,4 +399,5 @@ func cleanMediaURL(raw string) string {
 	}
 	return raw
 }
+
 

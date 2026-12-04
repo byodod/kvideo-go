@@ -32,7 +32,7 @@ KVideo（视频聚合平台）的 **Go 重写版**：单二进制、前后端一
 | 能力 | 旧版（Next.js） | Go 版 |
 |---|---|---|
 | 多源并行搜索 | SSE，按到达顺序 | SSE，**按健康度排序**，熔断源跳过 |
-| 详情/线路解析 | MacCMS `ac=detail` | 同协议，额外返回**全部线路**（playlists） |
+| 详情/线路解析 | MacCMS `ac=detail`（JSON） | 同协议，**自动识别 XML（RSS）接口**，额外返回**全部线路** |
 | 播放 | 直链或 `/api/proxy` 透传 | **主动择优**：同集多线路并发探测，取最快可用的 |
 | 源探测 | 无（只有搜索耗时） | **后台主动探测**（默认 5 分钟）+ 播放流探测（TTFB/带宽/分辨率） |
 | 排序 | 按优先级固定 | **时间衰减健康分**（30 天半衰期）+ 播放记录参与排序 |\n| 可播筛选 | 无 | **「仅看可播」**：健康分 < 60 的源结果一键隐藏 |\n| 错配纠错 | 无 | **「播错了」**：对某源标记内容错配，30 天内自动避开该源 |\n| 失败处理 | 前端重试 | **熔断 + 半开恢复 + 卡顿回报扣分 + 自动换线路** |
@@ -40,7 +40,7 @@ KVideo（视频聚合平台）的 **Go 重写版**：单二进制、前后端一
 | 时长 | 依赖播放器 | **服务端探测**：清单 EXTINF 求和，播放前即可显示 |
 | 广告 | 无 | **HLS 广告块识别与剔除**（关键词/路径/时长网格/重复签名/CUE 标记），播放前整段移除 |
 | 弹幕 | 有 | **Canvas 弹幕渲染** + 后端聚合（搜索/评论代理） |
-| 直播 | 播放列表 | M3U 解析 + 中继 + **批量频道探测**（并发 8，标记死链） |
+| 直播 | 播放列表 | **M3U / TXT（含 #genre#）/ JSON 自动识别** + 中继 + **批量频道探测**（并发 8，标记死链） |
 | 安全 | 密码门禁 | 密码/账号/权限 + 限流 + **SSRF 防护**（DNS 解析后校验、重定向逐跳校验） |
 | 部署 | Node 容器 ~60MB | 单二进制 / 容器，systemd 直接跑 |
 
@@ -126,9 +126,9 @@ ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine=frequency=
 | 变量 | 说明 |
 |---|---|
 | `ADMIN_PASSWORD` / `PREMIUM_PASSWORD` / `ACCOUNTS` | 门禁，留空即开放 |
-| `SUBSCRIPTION_SOURCES` 或 `data/sources.json` | 视频源列表（MacCMS JSON） |
+| `SUBSCRIPTION_SOURCES` 或 `data/sources.json` | 视频源列表（MacCMS JSON 或 XML，自动识别） |
 | `SUBSCRIPTION_URLS` | 启动时自动拉取的订阅 JSON 地址（逗号分隔），与本地源合并 |
-| `IPTV_SOURCES` | M3U 直播源 |
+| `IPTV_SOURCES` | 直播源地址（M3U / TXT / JSON 均可） |
 | `KVIDEO_DANMAKU_UPSTREAM` | 弹幕后端（LogVar 兼容 API） |
 | `PROBE_INTERVAL_MS` / `PROBE_TIMEOUT_MS` / `PROBE_CANARY` | 主动探测 |
 | `MEDIA_CACHE_MB` / `MEDIA_PREFETCH` | 播放优化 |
@@ -149,7 +149,8 @@ ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine=frequency=
 | GET | `/api/health/sources` | 各源健康分/熔断状态 |
 | GET | `/api/probe/stream?url=` | 单条流探测（TTFB/带宽/分辨率） |
 | POST | `/api/telemetry/stall` | 播放器卡顿回报（用于扣分/换源） |
-| GET | `/api/iptv`、`/api/iptv/stream` | 直播列表与中继 |
+| GET | `/api/iptv`、`/api/iptv/stream` | 直播原始列表与中继 |
+| GET | `/api/iptv/channels?url=` | 统一频道接口：自动识别 M3U/TXT/JSON，返回 `{format,count,channels}` |
 | POST | `/api/iptv/probe` | 批量探测频道（`{channels:[{name,url}]}`，最多 200，返回可播/首字节/错误） |
 | GET | `/api/danmaku?action=search|comments` | 弹幕代理 |
 | GET | `/api/douban/recommend|image|tags` | 豆瓣推荐/海报代理 |
@@ -220,14 +221,22 @@ go vet ./...
 
 ---
 
-## 11. 参考与致谢\n\n- [KuekHaoYang/KVideo](https://github.com/KuekHaoYang/KVideo)（MIT）：功能范围与 MacCMS 协议约定，HLS 广告检测启发式移植自此项目。\n- [10000ge10000/Summer-Tv](https://github.com/10000ge10000/Summer-Tv)（AGPL-3.0）：**只借鉴产品思路，未复制任何代码**——时间衰减的播放质量排序、「仅看可播」筛选、「播错了」错配排除，均按本项目的 Go/原生 JS 架构独立实现。\n\n## 12. Roadmap
+## 11. 参考与致谢
+
+- [KuekHaoYang/KVideo](https://github.com/KuekHaoYang/KVideo)（MIT）：功能范围与 MacCMS 协议约定，HLS 广告检测启发式移植自此项目。
+- [10000ge10000/Summer-Tv](https://github.com/10000ge10000/Summer-Tv)（AGPL-3.0）：**只借鉴产品思路，未复制任何代码**——时间衰减的播放质量排序、「仅看可播」筛选、「播错了」错配排除，均按本项目的 Go/原生 JS 架构独立实现。
+
+## 12. Roadmap
 
 - [x] 播放器内弹幕渲染（Canvas 覆盖层，随播放进度滚动）
 - [x] HLS 广告识别与跳过（移植上游启发式，含 CUE 标记与重复签名）
 - [ ] 可选 Redis 云同步（收藏/历史/配置）
 - [x] IPTV 批量频道探测（单次最多 200 个，并发 8）
+- [x] 视频源 XML（MacCMS RSS）自动识别
+- [x] 直播源 M3U / TXT / JSON 三种格式自动识别
 - [ ] 订阅源自动拉取与更新（`SUBSCRIPTION_SOURCES` 定时刷新）
 - [ ] Prometheus 指标导出
+
 
 
 

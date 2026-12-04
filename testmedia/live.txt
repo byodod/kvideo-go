@@ -1,0 +1,5 @@
+央视,#genre#
+CCTV-1 测试,http://127.0.0.1:18090/media/index.m3u8
+CCTV-2 测试,http://127.0.0.1:18090/hls/real.m3u8
+卫视,#genre#
+坏台,http://127.0.0.1:18090/dead/x.m3u8

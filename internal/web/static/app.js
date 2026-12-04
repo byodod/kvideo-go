@@ -38,6 +38,11 @@
 
   const healthClass = (score) => (score >= 70 ? 'good' : score >= 40 ? 'warn' : 'bad');
 
+  /* ---- playback transport: proxy through VPS or let the browser fetch ---- */
+  const PLAY_MODE_KEY = 'kvideo:playmode';
+  const playMode = () => (localStorage.getItem(PLAY_MODE_KEY) === 'direct' ? 'direct' : 'proxy');
+  const setPlayMode = (mode) => localStorage.setItem(PLAY_MODE_KEY, mode === 'direct' ? 'direct' : 'proxy');
+
   /* ---- local library (favorites + history), same idea as upstream ---- */
   const FAV_KEY = 'kvideo:favs';
   const HIST_KEY = 'kvideo:history';
@@ -641,6 +646,18 @@
       $('#playerBadges').innerHTML = list.join('');
     };
 
+    // Which transport to use; "direct" lets the browser hit the CDN itself.
+    let forceProxy = false;
+    const resolveSrc = (c) => {
+      const proxied = c.proxiedUrl || `/api/proxy?url=${encodeURIComponent(c.url)}&src=${encodeURIComponent(c.source)}`;
+      const mode = forceProxy ? 'proxy' : playMode();
+      if (mode === 'direct' && /^https?:\/\//i.test(c.url || '')) {
+        const mixed = location.protocol === 'https:' && c.url.startsWith('http://');
+        if (!mixed) return { src: c.url, mode: 'direct' };
+      }
+      return { src: proxied, mode: 'proxy' };
+    };
+
     const play = (idx) => {
       const c = state.candidates[idx];
       if (!c) return;
@@ -649,7 +666,8 @@
       badges(c);
       setOverlay('正在加载播放地址…');
 
-      const src = c.proxiedUrl || `/api/proxy?url=${encodeURIComponent(c.url)}&src=${encodeURIComponent(c.source)}`;
+      const picked = resolveSrc(c);
+      const src = picked.src;
       if (state.hls) { state.hls.destroy(); state.hls = null; }
       video.removeAttribute('src');
       video.load();
@@ -682,6 +700,14 @@
         });
         hls.on(window.Hls.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
+          if (picked.mode === 'direct' && !forceProxy) {
+            forceProxy = true;
+            toast('浏览器直连失败，已自动切到 VPS 中转');
+            try { hls.destroy(); } catch (err) { /* ignore */ }
+            state.hls = null;
+            play(state.current);
+            return;
+          }
           if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
             hls.startLoad();
             reportStall('network', c);
@@ -774,6 +800,19 @@
         const next = state.candidates.findIndex((x) => x.source !== cur.source);
         if (next >= 0) play(next);
       });
+
+      const modeBtn = $('#playModeBtn');
+      if (modeBtn) {
+        const syncMode = () => { modeBtn.textContent = playMode() === 'direct' ? '模式：直连' : '模式：VPS'; };
+        syncMode();
+        modeBtn.addEventListener('click', () => {
+          setPlayMode(playMode() === 'direct' ? 'proxy' : 'direct');
+          forceProxy = false;
+          syncMode();
+          toast(playMode() === 'direct' ? '已切换：浏览器直连' : '已切换：VPS 中转');
+          play(state.current);
+        });
+      }
 
       $('#switchSourceBtn').addEventListener('click', () => {
         if (state.candidates.length > 1) play((state.current + 1) % state.candidates.length);
@@ -925,6 +964,28 @@
   /* ---------------- settings ---------------- */
   async function initSettings() {
     const tbody = $('#sourceTbody');
+
+    // Playback transport choice (browser direct vs VPS relay).
+    const modeSeg = $('#playModeSeg');
+    if (modeSeg) {
+      const hint = $('#playModeHint');
+      const sync = () => {
+        modeSeg.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === playMode()));
+        if (hint) {
+          hint.textContent = playMode() === 'direct'
+            ? '当前：浏览器直连（不经过服务器，无广告过滤与分片缓存，依赖源站允许跨域）'
+            : '当前：VPS 中转（支持广告过滤、分片缓存与防盗链请求头）';
+        }
+      };
+      sync();
+      modeSeg.addEventListener('click', (e) => {
+        const btn = e.target.closest('.seg-btn');
+        if (!btn) return;
+        setPlayMode(btn.dataset.mode);
+        sync();
+        toast('播放模式已保存');
+      });
+    }
     const load = async () => {
       const data = await api('/api/sources');
       const health = Object.fromEntries((data.health || []).map((h) => [h.sourceId, h]));

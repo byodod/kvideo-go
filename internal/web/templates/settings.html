@@ -28,6 +28,21 @@
 
   <div class="panel">
     <div class="panel-head">
+      <h2>播放模式</h2>
+    </div>
+    <p class="muted">
+      <b>VPS 中转</b>：由服务器取流再转给浏览器，支持广告过滤、分片缓存与防盗链请求头，跨网络兼容性最好（推荐）。<br />
+      <b>浏览器直连</b>：播放器直接向源站取流，不经过服务器。适合「服务器所在网络被源站拒绝、但你的浏览器能访问」的情况；代价是没有广告过滤与缓存，且依赖源站允许跨域访问。
+    </p>
+    <div class="seg" id="playModeSeg">
+      <button class="seg-btn active" data-mode="proxy" type="button">VPS 中转（推荐）</button>
+      <button class="seg-btn" data-mode="direct" type="button">浏览器直连</button>
+    </div>
+    <p class="muted" id="playModeHint"></p>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
       <h2>从旧版导入</h2>
     </div>
     <p class="muted">旧版把视频源、收藏、历史保存在浏览器本地（localStorage）。只要还是用同一台设备、同一个域名打开，这里就能直接扫描并迁移，不需要重新手填。</p>
@@ -62,3 +77,4 @@
   </div>
 </section>
 {{end}}
+

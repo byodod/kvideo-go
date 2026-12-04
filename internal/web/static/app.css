@@ -448,3 +448,11 @@ img { max-width: 100%; display: block; }
 .search-history { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 14px; }
 .search-history .muted { font-size: 12.5px; }
 #scopeTabs { margin-left: 4px; }
+
+/* segmented control */
+.seg { display: inline-flex; gap: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 4px; }
+.seg-btn {
+  border: 0; background: transparent; color: var(--muted); padding: 8px 18px;
+  border-radius: 999px; cursor: pointer; font-size: 13.5px;
+}
+.seg-btn.active { background: linear-gradient(140deg, #2f7cf6, #4b7fe6); color: #fff; }

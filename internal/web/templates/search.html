@@ -1,0 +1,20 @@
+{{define "page"}}
+<section class="search-page">
+  <div class="search-head">
+    <h1>搜索 <b>「{{.Query}}」</b></h1>
+    <div class="search-progress" id="searchProgress">
+      <span class="spinner"></span><span id="progressText">正在连接视频源…</span>
+    </div>
+  </div>
+
+  <div class="filters" id="sourceFilters" aria-label="视频源筛选"></div>
+
+  <div class="poster-grid" id="results" aria-live="polite"></div>
+
+  <div class="empty-state" id="emptyState" hidden>
+    <span class="empty-icon">🎬</span>
+    <p>没有找到相关内容</p>
+    <small>换个关键词试试，或在设置里添加更多视频源</small>
+  </div>
+</section>
+{{end}}

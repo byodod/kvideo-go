@@ -1,0 +1,21 @@
+[
+  {
+    "id": "example-cms",
+    "name": "示例资源（MacCMS v10）",
+    "baseUrl": "https://api.example.com/api.php/provide/vod",
+    "searchPath": "/provide/vod",
+    "detailPath": "/provide/vod",
+    "priority": 1,
+    "group": "normal",
+    "headers": {
+      "Referer": "https://example.com/"
+    }
+  },
+  {
+    "id": "example-premium",
+    "name": "示例高级源",
+    "baseUrl": "https://api.premium.example.com/vod",
+    "priority": 2,
+    "group": "premium"
+  }
+]

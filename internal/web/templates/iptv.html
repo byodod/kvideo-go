@@ -1,0 +1,27 @@
+{{define "page"}}
+<section class="iptv-page">
+  <div class="section-head">
+    <h1><span class="ico-tv"></span> 直播 · IPTV</h1>
+    <div class="iptv-actions">
+      <input type="text" id="iptvUrl" placeholder="M3U 播放列表地址（留空使用服务器配置）" />
+      <button class="ghost" id="iptvLoad" type="button">加载频道</button>
+    </div>
+  </div>
+
+  <div class="iptv-player" id="iptvPlayer" hidden>
+    <video id="iptvVideo" playsinline controls></video>
+    <div class="iptv-player-bar">
+      <b id="iptvChannelName">-</b>
+      <button class="ghost small" id="iptvClose" type="button">关闭</button>
+    </div>
+  </div>
+
+  <div class="channel-grid" id="channelGrid">
+    <div class="empty-state">
+      <span class="empty-icon">📺</span>
+      <p>暂无频道</p>
+      <small>请先在服务器配置 IPTV_SOURCES，或在上方输入 M3U 地址</small>
+    </div>
+  </div>
+</section>
+{{end}}

@@ -1,0 +1,30 @@
+[Unit]
+Description=KVideo-Go aggregation platform
+Documentation=https://github.com/kuekhaoyang/KVideo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kvideo
+Group=kvideo
+WorkingDirectory=/opt/kvideo-go
+EnvironmentFile=/opt/kvideo-go/.env
+ExecStart=/opt/kvideo-go/kvideo
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+# 沙箱
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/kvideo-go/data
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

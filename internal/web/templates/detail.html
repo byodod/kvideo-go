@@ -1,0 +1,15 @@
+{{define "page"}}
+<section class="detail-page" id="detailRoot" data-id="{{.Extra.id}}" data-source="{{.Extra.source}}">
+  <a class="back" href="javascript:history.back()">← 返回</a>
+  <div class="detail-skeleton" id="detailSkeleton">
+    <span class="skeleton-poster tall"></span>
+    <div class="detail-skeleton-body">
+      <span class="skeleton-line w40"></span>
+      <span class="skeleton-line w70"></span>
+      <span class="skeleton-line w60"></span>
+      <span class="skeleton-line w80"></span>
+    </div>
+  </div>
+  <div id="detailContent" hidden></div>
+</section>
+{{end}}

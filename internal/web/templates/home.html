@@ -1,0 +1,26 @@
+{{define "page"}}
+<section class="home">
+  <div class="hero">
+    <h1>想看什么，直接搜</h1>
+    <p class="hero-sub">聚合多个视频源 · 自动挑最快线路 · 播不动自动换源</p>
+    <form class="hero-search" action="/search" method="get" role="search">
+      <input type="search" name="q" placeholder="例如：哪吒、庆余年、蓝色星球…" autocomplete="off" autofocus />
+      <button type="submit">搜索</button>
+    </form>
+  </div>
+
+  <div class="section-head">
+    <div class="tabs" id="doubanTabs" role="tablist">
+      <button class="tab active" data-type="movie" role="tab">电影</button>
+      <button class="tab" data-type="tv" role="tab">电视剧</button>
+    </div>
+    <div class="tags" id="doubanTags"></div>
+  </div>
+
+  <div class="poster-grid" id="doubanGrid" aria-live="polite">
+    <div class="skeleton-grid" id="doubanSkeleton">
+      {{range $i := (list 10)}}<div class="skeleton-card"><span class="skeleton-poster"></span><span class="skeleton-line"></span></div>{{end}}
+    </div>
+  </div>
+</section>
+{{end}}

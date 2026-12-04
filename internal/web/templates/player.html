@@ -1,0 +1,39 @@
+{{define "page"}}
+<section class="player-page" id="playerRoot" data-id="{{.Extra.id}}" data-source="{{.Extra.source}}" data-episode="{{.Extra.episode}}" data-title="{{.Extra.title}}">
+  <div class="player-shell">
+    <div class="video-wrap">
+      <video id="video" playsinline controls preload="metadata"></video>
+      <canvas id="danmakuCanvas" aria-hidden="true"></canvas>
+      <div class="player-overlay" id="playerOverlay">
+        <span class="spinner big"></span>
+        <p id="overlayText">正在探测可用线路…</p>
+      </div>
+    </div>
+
+    <div class="player-meta">
+      <div class="player-title">
+        <h1 id="playerTitle">{{.Extra.title}}</h1>
+        <p id="playerSubtitle"></p>
+      </div>
+      <div class="player-badges" id="playerBadges"></div>
+      <button class="ghost small" id="danmakuToggle" type="button">弹幕：开</button>
+      <button class="ghost small" id="switchSourceBtn" type="button">换线路</button>
+    </div>
+
+    <div class="player-lines" id="playerLines"></div>
+
+    <div class="episodes" id="episodeList"></div>
+
+    <div class="player-stats" id="playerStats">
+      <span>线路：<b id="statLine">-</b></span>
+      <span>首字节：<b id="statTTFB">-</b></span>
+      <span>分辨率：<b id="statRes">-</b></span>
+      <span>时长：<b id="statDur">-</b></span>
+      <span>广告：<b id="statAds">-</b></span>
+      <span>来源：<b id="statSource">-</b></span>
+    </div>
+  </div>
+</section>
+<script src="/static/hls.min.js" defer></script>
+{{end}}
+

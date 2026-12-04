@@ -1,0 +1,58 @@
+{{define "layout"}}<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <title>{{.Title}}</title>
+  <meta name="description" content="{{.SiteDesc}}" />
+  <link rel="stylesheet" href="/static/app.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f7cf6'/%3E%3Cpath d='M12 9l12 7-12 7z' fill='white'/%3E%3C/svg%3E" />
+</head>
+<body data-page="{{.Page}}" data-authed="{{if .Authed}}1{{else}}0{{end}}" data-admin="{{if .IsAdmin}}1{{else}}0{{end}}">
+  <div class="bg-aurora" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="/">
+      <span class="brand-mark">▶</span>
+      <span class="brand-text"><b>{{.SiteName}}</b><small>{{.SiteDesc}}</small></span>
+    </a>
+
+    <form class="topsearch" action="/search" method="get" role="search">
+      <input type="search" name="q" value="{{.Query}}" placeholder="搜索电影、电视剧、综艺…" autocomplete="off" />
+      <button type="submit" aria-label="搜索"><span class="ico-search"></span>搜索</button>
+    </form>
+
+    <nav class="nav">
+      <a href="/" class="nav-item {{if eq .Page "home"}}active{{end}}"><span class="ico-home"></span><em>首页</em></a>
+      <a href="/iptv" class="nav-item {{if eq .Page "iptv"}}active{{end}}"><span class="ico-tv"></span><em>直播</em></a>
+      <a href="/library" class="nav-item {{if eq .Page "library"}}active{{end}}"><span class="ico-heart"></span><em>片单</em></a>
+      <a href="/health" class="nav-item {{if eq .Page "health"}}active{{end}}"><span class="ico-pulse"></span><em>源健康</em></a>
+      {{if .IsAdmin}}<a href="/settings" class="nav-item {{if eq .Page "settings"}}active{{end}}"><span class="ico-cog"></span><em>设置</em></a>{{end}}
+    </nav>
+
+    <div class="userbox">
+      {{if .Authed}}
+        <span class="chip chip-user"><i class="avatar">{{initial .Session.Name}}</i><b>{{.Session.Name}}</b></span>
+        <button class="ghost" id="logoutBtn" type="button">退出</button>
+      {{else}}
+        <a class="chip chip-login" href="/login">登录</a>
+      {{end}}
+    </div>
+  </header>
+
+  <main class="container">
+    {{template "page" .}}
+  </main>
+
+  <footer class="footer">
+    <span>{{.SiteName}} · Go 版 <i>{{.Version}}</i></span>
+    <span class="dot">·</span>
+    <span>视频源由部署者自行配置</span>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>{{end}}
+

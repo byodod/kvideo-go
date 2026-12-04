@@ -1,0 +1,27 @@
+# binaries / build output
+bin/
+dist/
+*.exe
+
+# runtime data
+data/
+logs-*.txt
+*.log
+*.out
+body.txt
+headers.txt
+.env
+
+# generated test media
+testmedia/*.ts
+testmedia/*.m3u8
+
+# browser automation profiles and screenshots
+.chrome-*/
+shots/*.png
+
+# editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

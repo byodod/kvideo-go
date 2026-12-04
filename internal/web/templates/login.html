@@ -1,0 +1,14 @@
+{{define "page"}}
+<section class="login-page">
+  <div class="login-card">
+    <span class="login-lock" aria-hidden="true">🔒</span>
+    <h1>访问受限</h1>
+    <p>请输入访问密码以继续</p>
+    <form id="loginForm" autocomplete="off">
+      <input type="password" id="loginPassword" placeholder="输入密码…" required autofocus />
+      <button type="submit" id="loginSubmit">登录</button>
+    </form>
+    <div class="login-error" id="loginError" role="alert" hidden></div>
+  </div>
+</section>
+{{end}}

@@ -1,0 +1,20 @@
+{{define "page"}}
+<section class="library-page">
+  <div class="section-head">
+    <h1>我的片单</h1>
+    <div class="tabs" id="libraryTabs" role="tablist">
+      <button class="tab active" data-tab="favs" role="tab">收藏</button>
+      <button class="tab" data-tab="history" role="tab">历史</button>
+    </div>
+    <button class="ghost small" id="libraryClear" type="button">清空当前列表</button>
+  </div>
+
+  <div class="poster-grid" id="libraryGrid"></div>
+
+  <div class="empty-state" id="libraryEmpty" hidden>
+    <span class="empty-icon">📚</span>
+    <p id="libraryEmptyText">还没有收藏</p>
+    <small>在影片卡片右上角点 ♥ 即可收藏</small>
+  </div>
+</section>
+{{end}}

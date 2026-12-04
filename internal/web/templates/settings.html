@@ -1,0 +1,52 @@
+{{define "page"}}
+<section class="settings-page">
+  <h1>设置</h1>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2>视频源</h2>
+      <span class="muted" id="sourceCount"></span>
+    </div>
+    <div class="table-wrap">
+      <table class="table" id="sourceTable">
+        <thead>
+          <tr><th>名称</th><th>地址</th><th>分组</th><th>优先级</th><th>健康分</th><th></th></tr>
+        </thead>
+        <tbody id="sourceTbody"></tbody>
+      </table>
+    </div>
+
+    <form class="source-form" id="sourceForm" autocomplete="off">
+      <input type="hidden" id="sfId" />
+      <input type="text" id="sfName" placeholder="名称（如：某某资源）" required />
+      <input type="url" id="sfBase" placeholder="https://api.example.com/api.php/provide/vod" required />
+      <input type="text" id="sfHeaders" placeholder='自定义请求头 JSON（可选）：{"Referer":"https://…"}' />
+      <input type="number" id="sfPriority" placeholder="优先级" value="1" min="1" max="99" />
+      <button type="submit">保存视频源</button>
+    </form>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2>订阅 / 批量导入</h2>
+      <a class="ghost small" href="/api/sources/export">导出当前源</a>
+    </div>
+    <div class="import-grid">
+      <input type="url" id="importUrl" placeholder="订阅 JSON 地址，例如 https://example.com/kvideo-sources.json" />
+      <button class="ghost" id="importUrlBtn" type="button">从链接导入</button>
+    </div>
+    <textarea id="importJson" rows="5" placeholder='或直接粘贴 JSON：[{"name":"某某资源","baseUrl":"https://api.example.com/api.php/provide/vod"}]'></textarea>
+    <div class="import-actions">
+      <button id="importJsonBtn" type="button">导入 JSON</button>
+      <span class="muted" id="importResult"></span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2>运行信息</h2>
+    </div>
+    <dl class="kv" id="runtimeInfo"></dl>
+  </div>
+</section>
+{{end}}

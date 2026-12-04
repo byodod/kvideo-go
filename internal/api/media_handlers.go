@@ -1,0 +1,249 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"kvideo/internal/health"
+)
+
+func (s *Server) handleProxy(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.MediaProxy {
+		writeError(w, http.StatusForbidden, "media proxy disabled on this deployment")
+		return
+	}
+	s.proxy.Handler()(w, r)
+}
+
+func (s *Server) handleIPTVStream(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.MediaProxy {
+		writeError(w, http.StatusForbidden, "IPTV relay disabled on this deployment")
+		return
+	}
+	s.proxy.HandlerFor("/api/iptv/stream")(w, r)
+}
+
+// handleIPTVPlaylist fetches and returns an M3U playlist so the browser does
+// not hit CORS on the provider.
+func (s *Server) handleIPTVPlaylist(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.URL.Query().Get("url"))
+	if raw == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"sources": s.cfg.IPTV})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	headers := map[string]string{"Referer": originOf(raw)}
+	resp, err := s.client.Do(ctx, raw, headers, 15*time.Second)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "failed to fetch playlist: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	_, _ = w.Write(body)
+}
+
+// handleDanmaku proxies the configured danmaku backend (LogVar compatible API).
+func (s *Server) handleDanmaku(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	action := q.Get("action")
+	apiURL := strings.TrimSpace(q.Get("apiUrl"))
+	if action == "" {
+		writeError(w, http.StatusBadRequest, "Missing action parameter")
+		return
+	}
+	base, ok := s.danmakuBase(apiURL)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "danmaku api not allowed")
+		return
+	}
+
+	var target string
+	switch action {
+	case "search":
+		kw := strings.TrimSpace(q.Get("keyword"))
+		if kw == "" {
+			writeError(w, http.StatusBadRequest, "Missing keyword parameter")
+			return
+		}
+		target = base + "/api/v2/search/episodes?anime=" + url.QueryEscape(kw)
+	case "comments":
+		ep := strings.TrimSpace(q.Get("episodeId"))
+		if ep == "" {
+			writeError(w, http.StatusBadRequest, "Missing episodeId parameter")
+			return
+		}
+		target = base + "/api/v2/comment/" + url.PathEscape(ep) + "?withRelated=true"
+	default:
+		writeError(w, http.StatusBadRequest, `Invalid action. Use "search" or "comments".`)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	resp, err := s.client.Do(ctx, target, map[string]string{"Accept": "application/json", "User-Agent": "KVideo-Go/1.0"}, 15*time.Second)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "Failed to fetch from danmaku API")
+		return
+	}
+	defer resp.Body.Close()
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=1800")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, 8<<20))
+}
+
+func (s *Server) danmakuBase(requested string) (string, bool) {
+	requested = strings.TrimSpace(requested)
+	if requested == "" || requested == "/api/danmaku" {
+		if s.cfg.DanmakuAPI == "" {
+			return "", false
+		}
+		return strings.TrimRight(s.cfg.DanmakuAPI, "/"), true
+	}
+	configured := strings.TrimRight(s.cfg.DanmakuAPI, "/")
+	if configured != "" && strings.HasPrefix(requested, configured) {
+		return strings.TrimRight(requested, "/"), true
+	}
+	return "", false
+}
+
+// handleDoubanRecommend proxies 豆瓣 search_subjects and rewrites covers.
+func (s *Server) handleDoubanRecommend(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	tag := q.Get("tag")
+	if tag == "" {
+		tag = "热门"
+	}
+	typ := q.Get("type")
+	if typ != "tv" {
+		typ = "movie"
+	}
+	limit := q.Get("page_limit")
+	if limit == "" {
+		limit = "20"
+	}
+	start := q.Get("page_start")
+	if start == "" {
+		start = "0"
+	}
+
+	cacheKey := "rec:" + typ + ":" + tag + ":" + start + ":" + limit
+	if body, ok := s.doubanCache.Get(cacheKey); ok {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("X-Cache", "HIT")
+		_, _ = w.Write(body)
+		return
+	}
+
+	target := "https://movie.douban.com/j/search_subjects?type=" + typ +
+		"&tag=" + url.QueryEscape(tag) + "&sort=recommend&page_limit=" + url.QueryEscape(limit) + "&page_start=" + url.QueryEscape(start)
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	resp, err := s.client.Do(ctx, target, map[string]string{
+		"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+		"Referer":    "https://movie.douban.com/",
+	}, 12*time.Second)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"subjects": []any{}, "error": "Failed to fetch recommendations"})
+		return
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+
+	var payload struct {
+		Subjects []map[string]any `json:"subjects"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"subjects": []any{}, "error": "bad upstream payload"})
+		return
+	}
+	for _, item := range payload.Subjects {
+		if cover, ok := item["cover"].(string); ok && cover != "" {
+			item["cover"] = "/api/douban/image?url=" + url.QueryEscape(cover)
+		}
+	}
+	out, _ := json.Marshal(payload)
+	s.doubanCache.Put(cacheKey, out)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Cache", "MISS")
+	_, _ = w.Write(out)
+}
+
+// handleDoubanImage proxies Douban posters through the SSRF guard.
+func (s *Server) handleDoubanImage(w http.ResponseWriter, r *http.Request) {
+	raw := strings.TrimSpace(r.URL.Query().Get("url"))
+	if raw == "" {
+		http.Error(w, "url required", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	resp, err := s.client.Do(ctx, raw, map[string]string{"Referer": "https://movie.douban.com/"}, 12*time.Second)
+	if err != nil {
+		http.Error(w, "fetch failed", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	ct := resp.Header.Get("Content-Type")
+	if ct == "" {
+		ct = "image/jpeg"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, 8<<20))
+}
+
+// handleDoubanTags returns the curated tag sets used by the home page.
+func (s *Server) handleDoubanTags(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"movie": []string{"热门", "最新", "豆瓣高分", "冷门佳片", "华语", "欧美", "韩国", "日本"},
+		"tv":    []string{"热门", "最新", "国产剧", "美剧", "日剧", "韩剧", "综艺", "纪录片"},
+	})
+}
+
+// handleStall records a client-side playback stall so the source is demoted.
+func (s *Server) handleStall(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Source string `json:"source"`
+		URL    string `json:"url"`
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if body.Source != "" {
+		s.scorer.Record(health.Outcome{SourceID: body.Source, Kind: health.KindStream, OK: false, Err: "client stall: " + body.Reason})
+		s.scorer.RecordStream(body.Source, false)
+	}
+	s.log.Warn("playback stall", "source", body.Source, "reason", body.Reason, "url", truncate(body.URL, 160))
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func originOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host + "/"
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
